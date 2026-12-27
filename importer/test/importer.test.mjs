@@ -405,3 +405,18 @@ test("a folder with other files is refused and left as it was", (t) => {
   assert.equal(Files.home(own), own, "its own folder is accepted again");
   assert.equal(fs.statSync(own).mode & 0o777, 0o700);
 });
+
+test("importing an older saved .json keeps newer daily HRV, resting heart rate and weight", async (t) => {
+  const home = temp(t), file = path.join(home, "SYNTHETIC-old.json");
+  const payload = (hrv, rhr, weight) => ({ data: { metrics: [["heart_rate_variability", hrv], ["resting_heart_rate", rhr], ["weight_body_mass", weight]]
+    .map(([name, qty]) => ({ name, units: name === "weight_body_mass" ? "kg" : undefined, data: [{ qty, date: "2026-03-01 00:00:00 +0100" }] })) } });
+  const values = () => { const d = Dashboard.files(home, TODAY).daily[0]; return [d.hrv, d.rhr, d.weight_kg]; };
+  Store.apply(home, HealthAutoExport.parse(payload(48, 55, 70), { since, now: Date.parse("2026-03-02T06:00:00Z") }));
+  fs.writeFileSync(file, JSON.stringify(payload(30, 70, 80)));
+  const saved = new Date("2026-03-01T09:00:00Z");
+  fs.utimesSync(file, saved, saved);
+  Store.apply(home, await ExportFile.parse(file, { since }));
+  assert.deepEqual(values(), [48, 55, 70]);
+  Store.apply(home, HealthAutoExport.parse(payload(50, 54, 71), { since, now: Date.parse("2026-03-03T06:00:00Z") }));
+  assert.deepEqual(values(), [50, 54, 71], "a later upload is still used");
+});

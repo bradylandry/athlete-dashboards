@@ -85,7 +85,7 @@ export class HealthAutoExport {
         if (kind === "weight") v = Units.convert(v, metric.units, "kg");
         v = Record.inRange(kind, v);
         if (v == null) continue;
-        out.push(summarized ? { kind: "daysample", key: `${kind}|${at.date}`, value: { day: at.date, metric: kind, v, seen: now }, mode: "replace" } : Record.sample(kind, recorder, at, v, now));
+        out.push(summarized ? { kind: "daysample", key: `${kind}|${at.date}`, value: { day: at.date, metric: kind, v, seen: now }, mode: "newer" } : Record.sample(kind, recorder, at, v, now));
       }
     }
     for (const [day, v] of steps) out.push({ kind: "steps_hae", key: day, value: { day, v: Math.round(v), seen: now }, mode: "max" });

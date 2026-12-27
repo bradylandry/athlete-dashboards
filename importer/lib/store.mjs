@@ -23,6 +23,7 @@ export class Store {
    * records: [{kind, key, value, mode}]. Importing the same record again changes nothing.
    * mode "merge" (default): new fields win, but a missing field keeps the old one.
    * mode "replace": the new value wins. mode "max": the larger value.v wins (day totals).
+   * mode "newer": the value with the later `seen` wins (daily values).
    */
   static apply(home, records) {
     const db = Store.#open(home);
@@ -36,7 +37,7 @@ export class Store {
           let next = value;
           if (row) {
             const old = JSON.parse(row.value);
-            next = mode === "max" ? (old.v > value.v ? old : value) : { ...old, ...Store.#present(value) };
+            next = mode === "max" ? (old.v > value.v ? old : value) : mode === "newer" ? (old.seen > value.seen ? old : value) : { ...old, ...Store.#present(value) };
             if (old.seen > (next.seen ?? 0)) next.seen = old.seen; // an older export does not make a record older
           }
           put.run(kind, key, JSON.stringify(next));
