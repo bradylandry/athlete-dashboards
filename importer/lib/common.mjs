@@ -17,8 +17,16 @@ export class Files {
     let existing = dir;
     while (!fs.existsSync(existing)) existing = path.dirname(existing);
     if (Files.isWithin(fs.realpathSync(existing), REPO)) throw new UserError("The data folder must be outside the repository, which is public.");
-    return Files.privateDir(dir);
+    // never take over a folder that holds other things: its permissions would change
+    if (fs.existsSync(dir) && !fs.existsSync(path.join(dir, Files.MARKER)) && fs.readdirSync(dir).some((n) => n !== ".DS_Store")) {
+      throw new UserError("That folder already holds other files. Give a new or empty folder as the data folder.");
+    }
+    Files.privateDir(dir);
+    Files.privateFile(path.join(dir, Files.MARKER));
+    return dir;
   }
+  /** Marks a folder as this importer's own. */
+  static MARKER = ".athlete-dashboards";
   /**
    * Whether an existing path is the folder or inside it. Compares the folders themselves, not their
    * names: on a Mac's disk, differently capitalized paths lead to the same place.

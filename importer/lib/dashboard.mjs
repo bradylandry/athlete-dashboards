@@ -59,7 +59,8 @@ export class Merge {
     const sleep = Merge.#group(data.sleep), oura = Merge.#group((data.oura_sleep || []).filter((x) => ["long_sleep", "sleep", "late_nap"].includes(x.type)));
     const samples = Merge.#group(data.sample), daySamples = Merge.#group(data.daysample);
     const by = (kind) => new Map((data[kind] || []).map((x) => [x.day, x.v]));
-    const hae = by("steps_hae"), xml = by("steps_xml"), ring = by("oura_steps"), score = by("oura_score_sleep"), readiness = by("oura_score_readiness");
+    const whole = (kind) => new Map((data[kind] || []).map((x) => [x.day, x]));
+    const hae = whole("steps_hae"), xml = whole("steps_xml"), ring = by("oura_steps"), score = by("oura_score_sleep"), readiness = by("oura_score_readiness");
     // Apple's HRV (SDNN) and Oura's (rMSSD) are different measures, so one source is used throughout.
     const ouraHas = (k) => [...oura.values()].some((l) => l.some((x) => x[k] != null));
     const useOura = { hrv: ouraHas("hrv"), rhr: ouraHas("rhr") };
@@ -74,7 +75,9 @@ export class Merge {
       } else Object.assign(row, Merge.appleSleep(sleep.get(date) || []));
       row.sleep_score = score.get(date);
       row.readiness = readiness.get(date);
-      row.steps = hae.get(date) ?? xml.get(date) ?? ring.get(date);
+      // The newer of the two Apple totals, so a part day does not outlast a later export. Never a sum.
+      const apples = [hae.get(date), xml.get(date)].filter(Boolean).sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0));
+      row.steps = apples[0]?.v ?? ring.get(date);
       const main = [...periods].filter((p) => p.type === "long_sleep").sort((a, b) => (b.total || 0) - (a.total || 0))[0];
       const apple = (metric) => {
         const s = (samples.get(date) || []).filter((x) => x.metric === metric).sort((a, b) => a.t - b.t);

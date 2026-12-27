@@ -106,7 +106,7 @@ class Cli {
         const data = Store.read(home);
         for (const [k, v] of Object.entries(data)) if (!["received", "oura_synced"].includes(k)) console.log(`${k}: ${v.length}`);
         console.log(`Last upload from the iPhone: ${data.received?.[0].at ?? "none"}`);
-        for (const s of data.oura_synced || []) console.log(`Oura ${s.endpoint}: last full pull ${s.day}`);
+        for (const s of data.oura_synced || []) console.log(`Oura ${s.endpoint}: last successful pull ${s.day}`);
         const o = await OuraAuth.status(home);
         console.log(`Oura: ${o.connected ? "connected" : o.configured ? "set up, not connected" : "not set up"}`);
         break;

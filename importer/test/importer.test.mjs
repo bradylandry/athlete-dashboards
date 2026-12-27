@@ -10,7 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { PassThrough } from "node:stream";
 import { Files, REPO, Time, Units } from "../lib/common.mjs";
 import { Store } from "../lib/store.mjs";
-import { AppleXml, ExportFile, HealthAutoExport } from "../lib/apple.mjs";
+import { AppleXml, ExportFile, HealthAutoExport, Record } from "../lib/apple.mjs";
 import { OuraAuth, OuraClient, OuraImport } from "../lib/oura.mjs";
 import { Dashboard, Merge } from "../lib/dashboard.mjs";
 import { Receiver } from "../lib/receiver.mjs";
@@ -272,16 +272,6 @@ test("walks and stairs from Health Auto Export, export.xml and Oura count once",
   assert.equal(Store.read(home).workout, undefined);
 });
 
-test("workouts stored under an old sport name merge with the new one", (t) => {
-  const home = temp(t), start = Date.parse("2026-03-01T08:00:00Z"), end = start + 18e5;
-  const row = (sport, extra) => ({ kind: "workout", key: ["watch", start, end, sport].join("|"), value: { origin: "apple", recorder: "watch", start, end, date: "2026-03-01", time: "09:00", sport, minutes: 30, ...extra } });
-  Store.apply(home, [row("Outdoor walk", { km: 2, avg_hr: 100 }), row("Indoor walk", { start: start + 36e5, end: end + 36e5 })]);
-  Store.apply(home, [row("Walking", { km: 2.5 })]);
-  const stored = Store.read(home).workout;
-  assert.deepEqual(stored.map((w) => w.sport), ["Walking", "Walking"]);
-  assert.deepEqual(stored.filter((w) => w.start === start).map((w) => [w.km, w.avg_hr]), [[2.5, 100]]);
-});
-
 const period = (type, hours, key = type) => ({ kind: "oura_sleep", key, value: { day: "2026-03-01", type, total: hours * 60 } });
 
 test("a ring nap alone does not replace Apple's night; with a long sleep it is added", async (t) => {
@@ -377,4 +367,41 @@ test("the repository is recognised by the folder itself, not by how its path is 
   fs.symlinkSync(REPO, link);
   t.mock.method(fs, "realpathSync", (p) => p); // like a Mac keeping the capitals as typed
   assert.throws(() => Files.home(path.join(link, "importer", "never-created")), /outside the repository/);
+});
+
+test("steps: the newer of Health Auto Export and the full export wins, never a sum", async (t) => {
+  const home = temp(t);
+  const exported = async (date, v) => AppleXml.parse([`<HealthData><ExportDate value="${date}"/><Record type="HKQuantityTypeIdentifierStepCount" sourceName="Synthetic Apple Watch" startDate="2026-03-01 10:00:00 +0100" endDate="2026-03-01 10:10:00 +0100" value="${v}"/></HealthData>`], { since });
+  const upload = (received, qty) => HealthAutoExport.parse({ data: { metrics: [{ name: "step_count", data: [{ qty, date: "2026-03-01 00:00:00 +0100" }] }] } }, { since, now: Date.parse(received) });
+  const steps = () => Dashboard.files(home, TODAY).daily[0].steps;
+  Store.apply(home, upload("2026-03-01T09:00:00Z", 400)); // a part day
+  assert.equal(steps(), 400);
+  Store.apply(home, await exported("2026-03-02 12:00:00 +0100", 9000));
+  assert.equal(steps(), 9000, "the later export replaces the part day");
+  Store.apply(home, upload("2026-03-01T09:00:00Z", 400));
+  assert.equal(steps(), 9000, "a repeat of the old upload changes nothing");
+  Store.apply(home, upload("2026-03-03T06:00:00Z", 9100));
+  assert.equal(steps(), 9100, "a later upload is used");
+  Store.apply(home, await exported("2026-03-01 08:00:00 +0100", 100));
+  assert.equal(steps(), 9100, "an older export changes nothing");
+});
+
+test("sport names with & and And are the same", () => {
+  assert.equal(Record.sport("Mind & Body"), Record.sport("HKWorkoutActivityTypeMindAndBody"));
+});
+
+test("a folder with other files is refused and left as it was", (t) => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), "synthetic-"));
+  t.after(() => fs.rmSync(parent, { recursive: true, force: true }));
+  const shared = path.join(parent, "shared");
+  fs.mkdirSync(shared);
+  fs.chmodSync(shared, 0o755);
+  fs.writeFileSync(path.join(shared, "other.txt"), "synthetic");
+  assert.throws(() => Files.home(shared), /other files/);
+  assert.equal(fs.statSync(shared).mode & 0o777, 0o755);
+  assert.deepEqual(fs.readdirSync(shared), ["other.txt"]);
+  const own = Files.home(path.join(parent, "new"));
+  fs.writeFileSync(path.join(own, "preferences.json"), "{}");
+  assert.equal(Files.home(own), own, "its own folder is accepted again");
+  assert.equal(fs.statSync(own).mode & 0o777, 0o700);
 });

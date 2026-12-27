@@ -14,7 +14,7 @@ export class Record {
 
   /** One name per activity: Apple's export, Health Auto Export and Oura spell some of them differently. */
   static sport(type) {
-    const t = String(type || "").replace(/^HKWorkoutActivityType/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").trim();
+    const t = String(type || "").replace(/^HKWorkoutActivityType/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").replace(/\s*&\s*/g, " and ").trim();
     if (/high ?intensity ?interval/i.test(t)) return "HIIT";
     if (/^((outdoor|indoor) )?walk(ing)?$/i.test(t)) return "Walking";
     if (/^stairs?( ?(climbing|climber|stepper|stepping))?$/i.test(t)) return "Stair climbing";
@@ -88,7 +88,7 @@ export class HealthAutoExport {
         out.push(summarized ? { kind: "daysample", key: `${kind}|${at.date}`, value: { day: at.date, metric: kind, v, seen: now }, mode: "replace" } : Record.sample(kind, recorder, at, v, now));
       }
     }
-    for (const [day, v] of steps) out.push({ kind: "steps_hae", key: day, value: { day, v: Math.round(v) }, mode: "max" });
+    for (const [day, v] of steps) out.push({ kind: "steps_hae", key: day, value: { day, v: Math.round(v), seen: now }, mode: "max" });
     for (const w of list(data.workouts)) {
       const start = Time.parse(w?.start), end = Time.parse(w?.end);
       if (!w?.name || !start || !end) throw new UserError("A workout has no name, start or end.");
@@ -151,7 +151,7 @@ export class AppleXml {
     if (exported) for (const r of out) if (r.kind === "sample") r.value.seen = exported;
     for (const [day, list] of steps) {
       const total = AppleXml.dayTotal(list);
-      out.push({ kind: "steps_xml", key: day, value: { day, v: total }, mode: "max" });
+      out.push({ kind: "steps_xml", key: day, value: { day, v: total, ...(exported ? { seen: exported } : {}) }, mode: "max" });
     }
     return out;
   }
