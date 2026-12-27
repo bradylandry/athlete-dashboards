@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC TEST DATA. Invented values. Not from any real person. -->
+<!DOCTYPE HealthData [
+<!ELEMENT HealthData (ExportDate,Record*,Workout*)>
+<!ATTLIST Record type CDATA #REQUIRED>
+]>
+<HealthData locale="en_US">
+ <ExportDate value="2026-03-03 08:00:00 +0100"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Synthetic Apple&#160;Watch" unit="count" startDate="2026-03-01 10:00:00 +0100" endDate="2026-03-01 10:10:00 +0100" value="1000"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Synthetic iPhone" unit="count" startDate="2026-03-01 10:01:00 +0100" endDate="2026-03-01 10:09:00 +0100" value="900"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Synthetic iPhone" unit="count" startDate="2026-03-01 15:00:00 +0100" endDate="2026-03-01 15:05:00 +0100" value="300"/>
+ <Record type="HKQuantityTypeIdentifierStepCount" sourceName="Oura" unit="count" startDate="2026-03-01 18:00:00 +0100" endDate="2026-03-01 18:05:00 +0100" value="5000"/>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Synthetic Apple Watch" startDate="2026-02-28 23:00:00 +0100" endDate="2026-03-01 01:00:00 +0100" value="HKCategoryValueSleepAnalysisAsleepCore"/>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Synthetic Apple Watch" startDate="2026-03-01 01:00:00 +0100" endDate="2026-03-01 02:00:00 +0100" value="HKCategoryValueSleepAnalysisAsleepDeep"/>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Oura" startDate="2026-02-28 23:00:00 +0100" endDate="2026-03-01 03:00:00 +0100" value="HKCategoryValueSleepAnalysisAsleepCore"/>
+ <Record type="HKCategoryTypeIdentifierSleepAnalysis" sourceName="Synthetic iPhone" startDate="2026-02-28 22:45:00 +0100" endDate="2026-03-01 06:00:00 +0100" value="HKCategoryValueSleepAnalysisInBed"/>
+ <Record type="HKQuantityTypeIdentifierHeartRateVariabilitySDNN" sourceName="Synthetic Apple Watch" unit="ms" startDate="2026-03-01 03:00:00 +0100" endDate="2026-03-01 03:01:00 +0100" value="50">
+  <HeartRateVariabilityMetadataList><InstantaneousBeatsPerMinute bpm="60" time="1:00:00.00 AM"/></HeartRateVariabilityMetadataList>
+ </Record>
+ <Record type="HKQuantityTypeIdentifierBodyMass" sourceName="Synthetic Scale" unit="lb" startDate="2026-03-01 07:00:00 +0100" endDate="2026-03-01 07:00:00 +0100" value="154.324"/>
+ <Workout workoutActivityType="HKWorkoutActivityTypeRunning" duration="30" durationUnit="min" sourceName="Synthetic Apple Watch" startDate="2026-03-01 07:30:00 +0100" endDate="2026-03-01 08:00:00 +0100">
+  <MetadataEntry key="HKElevationAscended" value="4200 cm"/>
+  <WorkoutStatistics type="HKQuantityTypeIdentifierDistanceWalkingRunning" sum="5.2" unit="km"/>
+  <WorkoutStatistics type="HKQuantityTypeIdentifierHeartRate" average="150" minimum="100" maximum="170" unit="count/min"/>
+  <WorkoutRoute sourceName="Synthetic Apple Watch"><FileReference path="/workout-routes/synthetic.gpx"/></WorkoutRoute>
+ </Workout>
+ <Workout workoutActivityType="HKWorkoutActivityTypeTraditionalStrengthTraining" duration="40" durationUnit="min" sourceName="Synthetic Apple Watch" startDate="2026-03-01 17:00:00 +0100" endDate="2026-03-01 17:40:00 +0100"/>
+</HealthData>
