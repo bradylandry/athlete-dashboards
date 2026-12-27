@@ -6,7 +6,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { PassThrough } from "node:stream";
 import { Files, REPO, Time, Units } from "../lib/common.mjs";
 import { Store } from "../lib/store.mjs";
 import { AppleXml, ExportFile, HealthAutoExport } from "../lib/apple.mjs";
@@ -14,6 +15,7 @@ import { OuraAuth, OuraClient, OuraImport } from "../lib/oura.mjs";
 import { Dashboard, Merge } from "../lib/dashboard.mjs";
 import { Receiver } from "../lib/receiver.mjs";
 import { Schedule } from "../lib/schedule.mjs";
+import { OuraConnect } from "../lib/connect.mjs";
 
 const dir = path.dirname(fileURLToPath(import.meta.url)), fixture = (f) => path.join(dir, "fixtures", f);
 const TODAY = "2026-03-03", since = "2025-01-01";
@@ -251,4 +253,128 @@ test("the data folder cannot be inside the repository; launchd files are only wr
   assert.equal(files.length, 2);
   assert.ok(files.every((f) => f.startsWith(home)));
   assert.match(fs.readFileSync(files[0], "utf8"), /StartCalendarInterval/);
+});
+
+test("walks and stairs from Health Auto Export, export.xml and Oura count once", async (t) => {
+  const home = temp(t);
+  const from = "2026-03-01 09:00:00 +0100", to = "2026-03-01 09:40:00 +0100";
+  const workout = (type) => `<Workout workoutActivityType="HKWorkoutActivityType${type}" duration="40" durationUnit="min" sourceName="Synthetic Apple Watch" startDate="${from}" endDate="${to}"/>`;
+  const oura = (id, activity) => OuraImport.ENDPOINTS.workout({ id, activity, start_datetime: "2026-03-01T09:01:00+01:00", end_datetime: "2026-03-01T09:39:00+01:00" });
+  for (const [names, type, activity, sport] of [[["Outdoor Walk", "Indoor Walk"], "Walking", "walking", "Walking"], [["Stair Stepper"], "StairClimbing", "stair_climbing", "Stair climbing"]]) {
+    for (const name of names) {
+      const dir = temp(t);
+      Store.apply(dir, HealthAutoExport.parse({ data: { workouts: [{ name, start: from, end: to, source: { name: "Synthetic Apple Watch" } }] } }, { since }));
+      Store.apply(dir, await AppleXml.parse([`<HealthData>${workout(type)}</HealthData>`], { since }));
+      Store.apply(dir, [oura("synthetic", activity)]);
+      assert.deepEqual(Dashboard.files(dir, TODAY).activities.map((a) => a.sport), [sport], name);
+    }
+  }
+  assert.equal(Store.read(home).workout, undefined);
+});
+
+test("workouts stored under an old sport name merge with the new one", (t) => {
+  const home = temp(t), start = Date.parse("2026-03-01T08:00:00Z"), end = start + 18e5;
+  const row = (sport, extra) => ({ kind: "workout", key: ["watch", start, end, sport].join("|"), value: { origin: "apple", recorder: "watch", start, end, date: "2026-03-01", time: "09:00", sport, minutes: 30, ...extra } });
+  Store.apply(home, [row("Outdoor walk", { km: 2, avg_hr: 100 }), row("Indoor walk", { start: start + 36e5, end: end + 36e5 })]);
+  Store.apply(home, [row("Walking", { km: 2.5 })]);
+  const stored = Store.read(home).workout;
+  assert.deepEqual(stored.map((w) => w.sport), ["Walking", "Walking"]);
+  assert.deepEqual(stored.filter((w) => w.start === start).map((w) => [w.km, w.avg_hr]), [[2.5, 100]]);
+});
+
+const period = (type, hours, key = type) => ({ kind: "oura_sleep", key, value: { day: "2026-03-01", type, total: hours * 60 } });
+
+test("a ring nap alone does not replace Apple's night; with a long sleep it is added", async (t) => {
+  const home = temp(t);
+  const night = async () => { const d = Dashboard.files(home, TODAY).daily.find((r) => r.date === "2026-03-01"); return [d.sleep_min, d.sleep_source]; };
+  Store.apply(home, await xml());
+  for (const type of ["sleep", "late_nap"]) Store.apply(home, [period(type, 0.25)]);
+  assert.deepEqual(await night(), [180, "Apple Health"]);
+  Store.apply(home, [period("long_sleep", 7)]);
+  assert.deepEqual(await night(), [450, "Oura"]);
+});
+
+test("a night over 20 hours is left empty, so the build still works", (t) => {
+  const home = temp(t), s = Date.parse("2026-02-28T12:00:00Z");
+  Store.apply(home, [{ kind: "sleep", key: "x", value: { day: "2026-03-01", recorder: "watch", stage: "asleep", s, e: s + 1201 * 6e4 } }, period("long_sleep", 21)]);
+  assert.deepEqual(Dashboard.files(home, TODAY).daily, []);
+});
+
+test("a later daily value replaces a partial day from an export, not the other way round", async (t) => {
+  const home = temp(t);
+  const exported = async (date) => AppleXml.parse([`<HealthData><ExportDate value="${date}"/><Record type="HKQuantityTypeIdentifierRestingHeartRate" sourceName="Synthetic Apple Watch" startDate="2026-03-01 06:00:00 +0100" endDate="2026-03-01 06:00:00 +0100" value="70"/></HealthData>`], { since });
+  const daily = (received) => HealthAutoExport.parse({ data: { metrics: [{ name: "resting_heart_rate", data: [{ qty: 55, date: "2026-03-01 00:00:00 +0100" }] }] } }, { since, now: Date.parse(received) });
+  const rhr = () => Dashboard.files(home, TODAY).daily[0].rhr;
+  Store.apply(home, await exported("2026-03-01 12:00:00 +0100"));
+  Store.apply(home, daily("2026-03-01T09:00:00Z"));
+  assert.equal(rhr(), 70, "the export is newer than this value");
+  Store.apply(home, daily("2026-03-02T06:00:00Z"));
+  assert.equal(rhr(), 55);
+  Store.apply(home, await exported("2026-03-03 12:00:00 +0100"));
+  assert.equal(rhr(), 70);
+  Store.apply(home, await exported("2026-03-01 12:00:00 +0100"));
+  assert.equal(rhr(), 70, "importing the older export again changes nothing");
+});
+
+test("Oura: data uploaded weeks late is still asked for", async (t) => {
+  const home = temp(t);
+  await connected(home);
+  const starts = {};
+  let docs = true;
+  const fetch = async (url) => {
+    const u = new URL(url), name = u.pathname.split("/").pop();
+    if (u.href === OuraAuth.TOKEN) return reply(token(1));
+    starts[name] = u.searchParams.get("start_date");
+    return reply({ data: docs ? OURA[name] : [], next_token: null });
+  };
+  await OuraImport.sync(home, { fetch, today: TODAY });
+  docs = false; // the ring stops syncing
+  for (const today of ["2026-03-20", "2026-05-01"]) await OuraImport.sync(home, { fetch, today });
+  assert.deepEqual([starts.sleep, starts.daily_sleep, starts.workout], ["2026-02-15", "2026-02-16", "2026-01-30"]);
+});
+
+test("oura-connect ignores stray callbacks and lines, then accepts the pasted or browser answer", async (t) => {
+  for (const route of ["paste", "browser"]) {
+    const home = temp(t), input = new PassThrough(), logs = [];
+    await OuraAuth.configure(home, "synthetic-id", "synthetic-secret");
+    let opened, ready, calls = 0;
+    const state = new Promise((r) => { opened = r; }), port = new Promise((r) => { ready = r; });
+    const done = OuraConnect.run(home, { input, port: 0, fetch: async () => { calls++; return reply(token(1)); },
+      listening: (a) => { if (a.address === "127.0.0.1") ready(a.port); },
+      log: (s) => { logs.push(s); const m = s.match(/[?&]state=([^&\s]+)/); if (m) opened(m[1]); } });
+    const callback = `http://127.0.0.1:${await port}/callback`, good = `code=c&state=${await state}`;
+    for (const q of ["x", "code=c&state=wrong", "error=access_denied"]) assert.equal((await fetch(`${callback}?${q}`)).status, 200);
+    input.write(`hello\n${OuraAuth.REDIRECT}?code=c&state=wrong\nhttp://evil.example/callback?${good}\n`);
+    if (route === "paste") input.write(`${OuraAuth.REDIRECT}?${good}\n`);
+    else await fetch(`${callback}?${good}`);
+    await done;
+    assert.equal(calls, 1, route);
+    assert.ok((await OuraAuth.status(home)).connected);
+    assert.equal(logs.at(-1), "Oura is connected.");
+  }
+});
+
+test("daily builds the page from earlier data when the sync fails", async (t) => {
+  const home = temp(t);
+  await connected(home);
+  const yesterday = Time.addDays(Time.today(), -1);
+  Store.apply(home, HealthAutoExport.parse({ data: { workouts: [{ name: "Outdoor Run", start: `${yesterday} 07:00:00 +0000`, end: `${yesterday} 07:30:00 +0000` }] } }));
+  const offline = path.join(home, "offline.mjs");
+  fs.writeFileSync(offline, `globalThis.fetch = async () => ({ ok: false, status: 500, headers: new Headers() });`);
+  const child = spawn(process.execPath, ["--import", pathToFileURL(offline).href, path.join(dir, "../cli.mjs"), "daily", "--home", home]);
+  let out = "", err = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { err += d; });
+  assert.equal(await new Promise((r) => child.on("close", r)), 1);
+  assert.match(err, /FAILED sleep: .*500/);
+  assert.match(out, /Page: /);
+  assert.ok(fs.existsSync(path.join(home, "dist", "today.html")));
+  assert.equal(Store.read(home).workout.length, 1);
+});
+
+test("the repository is recognised by the folder itself, not by how its path is written", (t) => {
+  const home = temp(t), link = path.join(home, "alias");
+  fs.symlinkSync(REPO, link);
+  t.mock.method(fs, "realpathSync", (p) => p); // like a Mac keeping the capitals as typed
+  assert.throws(() => Files.home(path.join(link, "importer", "never-created")), /outside the repository/);
 });

@@ -16,9 +16,20 @@ export class Files {
     // checked before anything is created or its permissions changed; symlinks are followed
     let existing = dir;
     while (!fs.existsSync(existing)) existing = path.dirname(existing);
-    const rel = path.relative(fs.realpathSync(REPO), path.join(fs.realpathSync(existing), path.relative(existing, dir)));
-    if (rel === "" || (rel !== ".." && !rel.startsWith(".." + path.sep) && !path.isAbsolute(rel))) throw new UserError("The data folder must be outside the repository, which is public.");
+    if (Files.isWithin(fs.realpathSync(existing), REPO)) throw new UserError("The data folder must be outside the repository, which is public.");
     return Files.privateDir(dir);
+  }
+  /**
+   * Whether an existing path is the folder or inside it. Compares the folders themselves, not their
+   * names: on a Mac's disk, differently capitalized paths lead to the same place.
+   */
+  static isWithin(existing, folder) {
+    const target = fs.statSync(folder, { bigint: true });
+    for (let at = existing; ; at = path.dirname(at)) {
+      const here = fs.statSync(at, { bigint: true });
+      if (here.dev === target.dev && here.ino === target.ino) return true;
+      if (path.dirname(at) === at) return false;
+    }
   }
   static privateDir(dir) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });

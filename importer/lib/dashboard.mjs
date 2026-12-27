@@ -7,6 +7,9 @@ import { Store } from "./store.mjs";
 import { AppleXml, Record } from "./apple.mjs";
 
 export class Merge {
+  /** The build refuses a longer night, which would stop every build. */
+  static MAX_SLEEP = 1200;
+
   /** Two recordings of one session: different apps (or Oura and Apple) with mostly the same time. */
   static isSame(a, b) {
     if (a.sport !== b.sport && a.sport !== "Other" && b.sport !== "Other") return false;
@@ -45,7 +48,7 @@ export class Merge {
     const nights = [...new Set(segments.map((x) => x.recorder))].map((recorder) => {
       const mine = segments.filter((x) => x.recorder === recorder), of = (...stages) => mine.filter((x) => stages.includes(x.stage));
       return { recorder, sleep_min: minutes(of("asleep", "core", "deep", "rem")), deep_min: minutes(of("deep")), rem_min: minutes(of("rem")), light_min: minutes(of("core")), awake_min: minutes(of("awake")), staged: of("core", "deep", "rem").length > 0 };
-    }).filter((n) => n.sleep_min != null);
+    }).filter((n) => n.sleep_min != null && n.sleep_min <= Merge.MAX_SLEEP);
     nights.sort((a, b) => (a.recorder === "oura") - (b.recorder === "oura") || b.staged - a.staged || b.sleep_min - a.sleep_min);
     if (!nights.length) return null;
     const { recorder, staged, ...night } = nights[0];
@@ -65,16 +68,21 @@ export class Merge {
       const row = { date };
       const periods = oura.get(date) || [];
       const total = (k) => { const v = periods.map((p) => p[k]).filter((x) => x != null); return v.length ? Math.round(v.reduce((a, b) => a + b, 0)) : null; };
-      if (total("total") != null) Object.assign(row, { sleep_min: total("total"), deep_min: total("deep"), rem_min: total("rem"), light_min: total("light"), awake_min: total("awake"), sleep_source: "Oura" });
-      else Object.assign(row, Merge.appleSleep(sleep.get(date) || []));
+      // Only a night the ring was worn counts; a nap alone must not replace Apple's night.
+      if (periods.some((p) => p.type === "long_sleep" && p.total != null)) {
+        if (total("total") <= Merge.MAX_SLEEP) Object.assign(row, { sleep_min: total("total"), deep_min: total("deep"), rem_min: total("rem"), light_min: total("light"), awake_min: total("awake"), sleep_source: "Oura" });
+      } else Object.assign(row, Merge.appleSleep(sleep.get(date) || []));
       row.sleep_score = score.get(date);
       row.readiness = readiness.get(date);
       row.steps = hae.get(date) ?? xml.get(date) ?? ring.get(date);
       const main = [...periods].filter((p) => p.type === "long_sleep").sort((a, b) => (b.total || 0) - (a.total || 0))[0];
       const apple = (metric) => {
         const s = (samples.get(date) || []).filter((x) => x.metric === metric).sort((a, b) => a.t - b.t);
-        if (s.length) return metric === "weight" ? s.at(-1).v : s.reduce((t, x) => t + x.v, 0) / s.length;
-        return (daySamples.get(date) || []).find((x) => x.metric === metric)?.v ?? null;
+        const whole = (daySamples.get(date) || []).find((x) => x.metric === metric);
+        // Samples are the finer data, unless the day's value is newer: an export made mid-day holds only part of that day.
+        const newer = whole && (whole.seen ?? 0) > s.reduce((t, x) => Math.max(t, x.seen ?? 0), 0);
+        if (s.length && !newer) return metric === "weight" ? s.at(-1).v : s.reduce((t, x) => t + x.v, 0) / s.length;
+        return whole?.v ?? null;
       };
       for (const metric of ["hrv", "rhr"]) {
         const v = useOura[metric] ? main?.[metric] : apple(metric);

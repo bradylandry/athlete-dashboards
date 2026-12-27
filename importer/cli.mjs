@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 // Apple Health and Oura importer. Run `node importer/cli.mjs help`. Setup: importer/README.md
-import http from "node:http";
 import path from "node:path";
 import readline from "node:readline";
 import { parseArgs } from "node:util";
@@ -38,41 +37,6 @@ class Cli {
     } finally { rl.close(); }
   }
 
-  /** Waits for the browser on this Mac, or for the address pasted from a browser elsewhere. */
-  static async connect(home, OuraAuth) {
-    const url = await OuraAuth.start(home);
-    console.log(`\nOpen this address in a browser and allow access:\n\n${url}\n\nIf the browser is on another device, it will end on a page that does not load.\nCopy that whole address from the address bar, paste it here and press Return.\n`);
-    const servers = [], rl = readline.createInterface({ input: process.stdin });
-    let timer;
-    try {
-      await new Promise((resolve, reject) => {
-        let working = false;
-        const use = async (address) => {
-          if (working) return;
-          working = true;
-          try { await OuraAuth.finish(home, address); resolve(); } catch (e) { reject(e); }
-        };
-        rl.on("line", (line) => { if (line.trim()) use(line); });
-        for (const host of ["127.0.0.1", "::1"]) {
-          const server = http.createServer((req, res) => {
-            if (!req.url.startsWith("/callback?")) return res.writeHead(404).end();
-            res.writeHead(200, { "Content-Type": "text/plain", "Cache-Control": "no-store", Connection: "close" }).end("Received. Go back to the terminal.");
-            use(new URL(req.url, OuraAuth.REDIRECT).href);
-          });
-          server.on("error", () => {}); // pasting still works
-          server.listen(8788, host);
-          servers.push(server);
-        }
-        timer = setTimeout(() => reject(new Error("timeout")), OuraAuth.PENDING_MS);
-      });
-      console.log("Oura is connected.");
-    } finally {
-      clearTimeout(timer);
-      rl.close();
-      for (const s of servers) { s.close(); s.closeAllConnections(); }
-    }
-  }
-
   static async run(argv) {
     const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { home: { type: "string" }, host: { type: "string" }, port: { type: "string" }, hour: { type: "string" }, full: { type: "boolean" } } });
     const [command, arg] = positionals;
@@ -103,7 +67,11 @@ class Cli {
         console.log("Saved. Now run: node importer/cli.mjs oura-connect");
         break;
       }
-      case "oura-connect": await Cli.connect(home, OuraAuth); break;
+      case "oura-connect": {
+        const { OuraConnect } = await import("./lib/connect.mjs");
+        await OuraConnect.run(home);
+        break;
+      }
       case "oura-sync": await sync(); break;
       case "import": {
         if (!arg) throw new UserError("Give the file: import <export.zip>");

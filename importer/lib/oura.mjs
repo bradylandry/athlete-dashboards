@@ -5,6 +5,9 @@ import { Sources, Time, Units, UserError } from "./common.mjs";
 import { Database, Store } from "./store.mjs";
 import { Record } from "./apple.mjs";
 
+/** Something that is not the answer to the current sign-in. The attempt stays open. */
+export class StrayAddress extends UserError {}
+
 export class OuraAuth {
   static AUTHORIZE = "https://cloud.ouraring.com/oauth/authorize";
   static TOKEN = "https://api.ouraring.com/oauth/token";
@@ -68,12 +71,12 @@ export class OuraAuth {
   /** Takes the address the browser was sent to, checks it and exchanges the code for tokens. */
   static async finish(home, redirected, { fetch = globalThis.fetch, now = Date.now() } = {}) {
     let url;
-    try { url = new URL(String(redirected).trim()); } catch { throw new UserError("That is not a complete address. Copy the whole address bar."); }
-    if (url.origin + url.pathname !== OuraAuth.REDIRECT) throw new UserError(`The address must start with ${OuraAuth.REDIRECT}`);
+    try { url = new URL(String(redirected).trim()); } catch { throw new StrayAddress("That is not a complete address. Copy the whole address bar."); }
+    if (url.origin + url.pathname !== OuraAuth.REDIRECT) throw new StrayAddress(`The address must start with ${OuraAuth.REDIRECT}`);
     // The state is used up in its own committed step, so it works once even if the exchange fails.
     const { pending, client } = await OuraAuth.locked(home, (kv) => {
       const pending = kv.get("pending");
-      if (!pending || !OuraAuth.sameState(pending.state, url.searchParams.get("state") ?? "")) throw new UserError("This sign-in link does not belong to the current attempt. Start oura-connect again.");
+      if (!pending || !OuraAuth.sameState(pending.state, url.searchParams.get("state") ?? "")) throw new StrayAddress("This sign-in link does not belong to the current attempt. Start oura-connect again.");
       kv.delete("pending");
       return { pending, client: kv.get("client") };
     });
@@ -159,22 +162,30 @@ export class OuraImport {
     return { kind: `oura_score_${name}`, key: d.day, mode: "replace", value: { day: d.day, v: v != null && v >= 0 && v <= 100 ? v : null } };
   }
 
+  /** How far before the newest day received a sync starts. Workouts are sparse and can be added late. */
+  static OVERLAP_DAYS = 14;
+  static WORKOUT_OVERLAP_DAYS = 30;
+
   /**
    * Each collection is stored only after all its pages arrived. One that fails keeps what was
-   * imported before. Recent days are pulled again because Oura revises them.
+   * imported before. Recent days are pulled again because Oura revises them. The start follows the
+   * newest day Oura has actually sent, not the last sync, so a ring that uploads late loses nothing.
    */
   static async sync(home, { fetch, sleep, full = false, today = Time.today() } = {}) {
-    const last = Object.fromEntries((Store.read(home).oura_synced || []).map((x) => [x.endpoint, x.day]));
+    const last = Object.fromEntries((Store.read(home).oura_synced || []).map((x) => [x.endpoint, x.latest]));
     const counts = {}, failed = [];
     for (const [endpoint, map] of Object.entries(OuraImport.ENDPOINTS)) {
-      const start = full || !last[endpoint] ? Time.defaultSince(today) : Time.addDays(last[endpoint], -14);
+      const overlap = endpoint === "workout" ? OuraImport.WORKOUT_OVERLAP_DAYS : OuraImport.OVERLAP_DAYS;
+      const start = full || !last[endpoint] ? Time.defaultSince(today) : Time.addDays(last[endpoint], -overlap);
       try {
         const docs = await OuraClient.all(home, endpoint, { start_date: start, end_date: Time.addDays(today, 1) }, { fetch, sleep });
         const records = docs.map((d) => {
           if (!d?.id || (endpoint !== "workout" && !/^\d{4}-\d{2}-\d{2}$/.test(d.day))) throw new UserError(`${endpoint}: a record from Oura is incomplete.`);
           return map(d);
         }).filter(Boolean);
-        Store.apply(home, [...records, { kind: "oura_synced", key: endpoint, mode: "replace", value: { endpoint, day: today } }]);
+        const latest = docs.map((d) => String(d.day ?? d.start_datetime).slice(0, 10)).filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && day <= today)
+          .reduce((a, b) => (a > b ? a : b), last[endpoint] ?? "");
+        Store.apply(home, [...records, { kind: "oura_synced", key: endpoint, mode: "replace", value: { endpoint, day: today, ...(latest ? { latest } : {}) } }]);
         counts[endpoint] = records.length;
       } catch (e) {
         if (!(e instanceof UserError)) throw e;

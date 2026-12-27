@@ -12,9 +12,14 @@ export class Record {
   /** A value the build would refuse is left empty. */
   static inRange(field, v) { const r = Record.RANGE[field]; return v == null || v < r[0] || v > r[1] ? null : v; }
 
+  /** One name per activity: Apple's export, Health Auto Export and Oura spell some of them differently. */
   static sport(type) {
     const t = String(type || "").replace(/^HKWorkoutActivityType/, "").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ").trim();
     if (/high ?intensity ?interval/i.test(t)) return "HIIT";
+    if (/^((outdoor|indoor) )?walk(ing)?$/i.test(t)) return "Walking";
+    if (/^stairs?( ?(climbing|climber|stepper|stepping))?$/i.test(t)) return "Stair climbing";
+    if (/^((outdoor|indoor) )?(row|rower|rowing)$/i.test(t)) return "Rowing";
+    if (/^((outdoor|indoor) )?hik(e|ing)$/i.test(t)) return "Hiking";
     return sportOf(t);
   }
 
@@ -32,8 +37,9 @@ export class Record {
     return { kind: "sleep", key: [recorder, start.ms, end.ms, stage].join("|"), value: { day: Time.sleepDay(end), recorder, stage, s: start.ms, e: end.ms } };
   }
 
-  static sample(metric, recorder, at, v) {
-    return { kind: "sample", key: [metric, recorder, at.ms].join("|"), value: { day: at.date, metric, t: at.ms, v } };
+  /** `seen` is how recent the source is: when an export was made, or when an upload arrived. */
+  static sample(metric, recorder, at, v, seen) {
+    return { kind: "sample", key: [metric, recorder, at.ms].join("|"), value: { day: at.date, metric, t: at.ms, v, ...(seen ? { seen } : {}) } };
   }
 
   static stage(value) {
@@ -46,7 +52,7 @@ export class HealthAutoExport {
   static METRICS = { step_count: "steps", sleep_analysis: "sleep", heart_rate_variability: "hrv", resting_heart_rate: "rhr", weight_body_mass: "weight", body_mass: "weight", weight: "weight" };
 
   /** Turns one payload into records. Throws on anything malformed, so nothing is half imported. */
-  static parse(payload, { since = Time.defaultSince() } = {}) {
+  static parse(payload, { since = Time.defaultSince(), now = Date.now() } = {}) {
     const data = payload?.data;
     const list = (v) => { if (v === undefined) return []; if (!Array.isArray(v)) throw new UserError("This is not a Health Auto Export JSON file."); return v; };
     if (!data || typeof data !== "object" || Array.isArray(data)) throw new UserError("This is not a Health Auto Export JSON file.");
@@ -79,7 +85,7 @@ export class HealthAutoExport {
         if (kind === "weight") v = Units.convert(v, metric.units, "kg");
         v = Record.inRange(kind, v);
         if (v == null) continue;
-        out.push(summarized ? { kind: "daysample", key: `${kind}|${at.date}`, value: { day: at.date, metric: kind, v }, mode: "replace" } : Record.sample(kind, recorder, at, v));
+        out.push(summarized ? { kind: "daysample", key: `${kind}|${at.date}`, value: { day: at.date, metric: kind, v, seen: now }, mode: "replace" } : Record.sample(kind, recorder, at, v, now));
       }
     }
     for (const [day, v] of steps) out.push({ kind: "steps_hae", key: day, value: { day, v: Math.round(v) }, mode: "max" });
@@ -115,13 +121,14 @@ export class AppleXml {
   /** Reads the XML as a stream (exports are often larger than memory should hold). */
   static async parse(chunks, { since = Time.defaultSince() } = {}) {
     const out = [], steps = new Map();
-    let buffer = "", workout = null, opened = false, closed = false;
-    const tag = /<(\/?)(HealthData|Record|Workout|WorkoutStatistics|MetadataEntry)(?=[\s/>])((?:\s+[\w:.-]+="[^"]*")*)\s*(\/?)>/g;
+    let buffer = "", workout = null, opened = false, closed = false, exported;
+    const tag = /<(\/?)(HealthData|ExportDate|Record|Workout|WorkoutStatistics|MetadataEntry)(?=[\s/>])((?:\s+[\w:.-]+="[^"]*")*)\s*(\/?)>/g;
     const finish = () => { const rec = AppleXml.#workout(workout); if (rec) out.push(rec); workout = null; };
     const handle = (text) => {
       for (const [, closing, name, raw, selfClosing] of text.matchAll(tag)) {
         if (name === "HealthData") { if (closing) closed = true; else opened = true; }
         else if (closing) { if (name === "Workout" && workout) finish(); }
+        else if (name === "ExportDate") exported = Time.parse(AppleXml.attrs(raw).value)?.ms;
         else if (name === "Record") AppleXml.#record(AppleXml.attrs(raw), since, out, steps);
         else if (name === "Workout") {
           const a = AppleXml.attrs(raw);
@@ -141,6 +148,7 @@ export class AppleXml {
     }
     handle(buffer);
     if (!opened || !closed) throw new UserError("The Apple Health export is incomplete or is not export.xml. Nothing was imported.");
+    if (exported) for (const r of out) if (r.kind === "sample") r.value.seen = exported;
     for (const [day, list] of steps) {
       const total = AppleXml.dayTotal(list);
       out.push({ kind: "steps_xml", key: day, value: { day, v: total }, mode: "max" });
@@ -222,7 +230,7 @@ export class ExportFile {
     if (ext === ".json") {
       let payload;
       try { payload = JSON.parse(fs.readFileSync(full, "utf8")); } catch { throw new UserError("The file is not valid JSON."); }
-      return HealthAutoExport.parse(payload, options);
+      return HealthAutoExport.parse(payload, { now: fs.statSync(full).mtimeMs, ...options }); // a saved file is as old as it is
     }
     if (ext === ".xml") return AppleXml.parse(fs.createReadStream(full, { encoding: "utf8" }), options);
     if (ext !== ".zip") throw new UserError("Give export.zip, export.xml or a Health Auto Export .json file.");

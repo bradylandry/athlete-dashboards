@@ -42,6 +42,8 @@ The build needs at least one workout since 1 January of last year. Older data is
    - Browser on the Mac itself: it finishes on its own.
    - Browser on another device (or you are connected by SSH): after allowing, the page fails to load. That is expected. Copy the whole address from the address bar and paste it into the terminal.
 
+Each sync starts 14 days (workouts: 30) before the newest day Oura has sent so far, so data from a ring that was not synced for weeks still arrives. Use `oura-sync --full` for anything added further back.
+
 If Oura ever says to reconnect, run `oura-connect` again.
 
 ## 3. Automatic updates from the iPhone
@@ -62,12 +64,15 @@ On the iPhone, in Health Auto Export:
 | Automation | Data type | Select | Settings |
 |---|---|---|---|
 | 1. Daily numbers | Health Metrics | Step Count, Heart Rate Variability, Resting Heart Rate, Weight | **Summarize Data on**, Time Grouping **Day**, Date Range **Previous 7 Days** (or Default). Under Excluded Sources turn on **Oura** |
-| 2. Sleep | Health Metrics | Sleep Analysis only | **Summarize Data off**, Date Range **Previous 7 Days** |
-| 3. Workouts | Workouts | | **Include Route Data off**, **Include Workout Metrics off**, Date Range **Previous 7 Days** |
+| 2. Sleep | Health Metrics | Sleep Analysis only | **Summarize Data off**, Date Range **Since Last Sync** |
+| 3. Workouts | Workouts | | **Include Route Data off**, **Include Workout Metrics off**, Date Range **Since Last Sync** |
 
 Tap **Run Now** on each. The Mac prints `received N records`. A wrong setting is refused with a message saying what to change (see the app's Activity Logs). Do not use "Since Last Sync" for automation 1: it sends part-days.
 
-iOS only lets the app read Health while the phone is unlocked, so uploads can be late. The 7-day range catches up.
+iOS only lets the app read Health while the phone is unlocked, so uploads can be late. Each range catches up in its own way:
+
+- Automations 2 and 3 need a range that includes today. **Previous 7 Days** means seven full days, so it would deliver today's workouts a day late and could cut last night's sleep off at midnight. **Since Last Sync** includes today and covers missed uploads. Repeats are counted once.
+- To fill in earlier days, or something that reached the iPhone late (for example from the Watch) and did not arrive, set automation 2 or 3 to **Previous 7 Days**, tap **Run Now**, then set it back.
 
 The connection is plain HTTP inside Tailscale's encrypted network. If the app refuses `http`, keep the receiver on its default `127.0.0.1` and run `tailscale serve --bg 8787`, then use the `https://…ts.net/health-data` address it prints. Do not use `tailscale funnel`: that is public.
 
@@ -99,9 +104,10 @@ To turn one off: `launchctl bootout gui/$(id -u)/com.athlete-dashboards.daily`, 
 ## How values are chosen
 
 - **Workouts:** recordings of the same sport from different apps, overlapping for at least half of the shorter one, count once. Apple Health's recording is kept and others only fill gaps. Two sessions from one app stay two.
-- **Sleep:** Oura when it has the night. Otherwise one Apple Health source, never a sum of two.
+- **Sleep:** Oura when it has the night (its long sleep, plus that day's naps). A nap alone does not replace the night. Otherwise one Apple Health source, never a sum of two. A night over 20 hours is left empty.
 - **Steps:** Apple Health's day totals from Health Auto Export, then the full export (overlapping Watch and iPhone samples counted once), then Oura.
 - **HRV and resting heart rate:** if Oura has any, only Oura is used, because Apple measures them differently. Resting heart rate from Oura is the night's lowest heart rate.
+- **A day with both samples and a daily value** (HRV, resting heart rate, weight): the samples from the full export are used, unless Health Auto Export sent the daily value after that export was made.
 - **Missing values** stay empty. No goals, races or checklist are added.
 
 ## Limits
