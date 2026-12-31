@@ -59,7 +59,7 @@ export class Store {
         const existing = [...db.prepare("SELECT key, value FROM items WHERE kind = ?").iterate("strength_workout")]
           .filter((r) => JSON.parse(r.value).source === source);
         if (!records.length && existing.length && !allowEmpty) {
-          throw Object.assign(new Error(`${source}: the fetch returned no workouts, so the stored sessions were kept. Pass --allow-empty-strength to clear them.`), { code: "EMPTY_STRENGTH" });
+          throw Object.assign(new Error(`${source}: the fetch left no usable workouts, so the stored sessions were kept. Pass --allow-empty-strength to clear them.`), { code: "EMPTY_STRENGTH" });
         }
         const del = db.prepare("DELETE FROM items WHERE kind = ? AND key = ?");
         for (const row of existing) del.run("strength_workout", row.key);

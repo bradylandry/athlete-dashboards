@@ -130,8 +130,18 @@ export class ExerciseMap {
     return key.replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
+  /** Equipment words dropped only for muscle lookup. Records and 1RM keep the full name. */
+  static EQUIPMENT = /\b(dumbbells?|machines?|smith(?: machine)?|cables?|weighted|bands?)\b/g;
+
+  static muscleName(name) {
+    const full = ExerciseMap.canonical(name);
+    if (ExerciseMap.#MUSCLES[full]) return full;
+    const stripped = ExerciseMap.normalize(name).replace(ExerciseMap.EQUIPMENT, " ").replace(/\s+/g, " ").trim();
+    return ExerciseMap.canonical(stripped) || full;
+  }
+
   static muscles(name) {
-    return ExerciseMap.#MUSCLES[ExerciseMap.canonical(name)] || [];
+    return ExerciseMap.#MUSCLES[ExerciseMap.muscleName(name)] || [];
   }
 
   /** Count names that are not in the alias table. Names stay on this Mac. */

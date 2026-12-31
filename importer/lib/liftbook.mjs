@@ -113,9 +113,8 @@ export class LiftbookImport {
     const exercises = [];
     const rows = [...(doc.workout_exercises || [])].filter((e) => !e.deleted_at).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     for (const row of rows) {
-      if (row.exercises == null && !row.name) throw new UserError("Liftbook workouts arrived but exercise names were hidden or empty.");
-      const raw = row.exercises?.name || row.name;
-      if (!ExerciseMap.normalize(raw)) continue;
+      const raw = row.exercises?.name ?? row.name;
+      if (raw == null || !ExerciseMap.normalize(raw)) throw new UserError("Liftbook workouts arrived but exercise names were hidden or empty.");
       const sets = (row.sets || []).map(LiftbookImport.set).filter(Boolean);
       if (!sets.length) continue;
       exercises.push({ name: ExerciseMap.canonical(raw), raw, unilateral: !!row.exercises?.unilateral, sets });

@@ -57,6 +57,13 @@ test("exercise names map to one canonical lift", () => {
   assert.notEqual(ExerciseMap.canonical("Deadlift (Dumbbell)"), "Deadlift");
   assert.notEqual(ExerciseMap.canonical("Overhead Press (Dumbbell)"), "Overhead press");
   assert.deepEqual(ExerciseMap.muscles("Chin-up"), ["lats", "biceps"]);
+  assert.deepEqual(ExerciseMap.muscles("Hammer Curl (Dumbbell)"), ["biceps", "forearms"]);
+  assert.deepEqual(ExerciseMap.muscles("Romanian Deadlift (Dumbbell)"), ["hamstrings", "glutes", "lowerBack"]);
+  assert.deepEqual(ExerciseMap.muscles("Lunge (Dumbbell)"), ["quads", "glutes"]);
+  assert.deepEqual(ExerciseMap.muscles("Incline Bench Press (Dumbbell)"), ["chest", "shoulders", "triceps"]);
+  assert.deepEqual(ExerciseMap.muscles("Pull Up (Weighted)"), ["lats", "biceps"]);
+  assert.notEqual(ExerciseMap.canonical("Hammer Curl (Dumbbell)"), "Hammer curl");
+  assert.notEqual(ExerciseMap.canonical("Pull Up (Weighted)"), "Pull-up");
   assert.deepEqual(ExerciseMap.unmappedCounts(["Bench Press (Barbell)", "Zercher Hold", "Zercher Hold"]), { "zercher hold": 2 });
 });
 
@@ -229,7 +236,7 @@ test("a failed or empty fetch keeps stored strength sessions", async (t) => {
     log: () => {},
     fetch: async () => reply({ page: 1, page_count: 0, workouts: [] }),
   });
-  assert.match(empty.failed[0], /no workouts/);
+  assert.match(empty.failed[0], /no usable workouts/);
   assert.equal(Store.read(home).strength_workout.length, 2);
   await StrengthImport.sync(home, {
     env: { HEVY_API_KEY: "synthetic-hevy-key" },
@@ -406,6 +413,14 @@ test("hidden Liftbook exercise names fail the source", () => {
     id: "hid", started_at: "2026-03-02T17:00:00Z",
     workout_exercises: [{ exercises: null, sets: [{ reps: 5, weight: 100, completed: true }] }],
   }), /hidden or empty/);
+  assert.throws(() => LiftbookImport.workout({
+    id: "blank", started_at: "2026-03-02T17:00:00Z",
+    workout_exercises: [{ exercises: { name: "" }, sets: [{ reps: 5, weight: 100, completed: true }] }],
+  }), /hidden or empty/);
+  assert.throws(() => LiftbookImport.workout({
+    id: "null-name", started_at: "2026-03-02T17:00:00Z",
+    workout_exercises: [{ exercises: { name: null }, sets: [{ reps: 5, weight: 100, completed: true }] }],
+  }), /hidden or empty/);
 });
 
 test("a missing Liftbook end time stays open for three hours", () => {
@@ -519,6 +534,22 @@ test("recovery label names sleep and readiness sources", () => {
     daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420, sleep_source: "Apple Health" }],
   });
   assert.equal(derived.strength.recovery.source, "Apple Health and Oura");
+  const via = deriveToday({
+    profile: { pulled_at: TODAY, strength: { sessions: [{ date: "2026-03-02", title: "Gym", source: "hevy", exercises: [{ name: "Bench press", sets: [[5, 80]] }] }] } },
+    activities: [],
+    daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420, sleep_source: "Oura via Apple Health" }],
+  });
+  assert.equal(via.strength.recovery.source, "Oura");
+});
+
+test("athletedata recovery label does not credit readiness to Oura", () => {
+  const derived = deriveToday({
+    profile: { pulled_at: TODAY, strength: { source: "athletedata", sessions: [{ date: "2026-03-02", title: "Gym", exercises: [{ name: "Bench Press", sets: [[5, 80]] }] }] } },
+    activities: [],
+    daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420 }],
+  });
+  assert.equal(derived.strength.recovery.source, "daily readiness and sleep");
+  assert.doesNotMatch(derived.strength.recovery.source, /Oura/);
 });
 
 test("email and password are read from one stream", async () => {
@@ -529,6 +560,26 @@ test("email and password are read from one stream", async () => {
   ], input, output);
   input.end("brady@example.com\nsecret-password\n");
   assert.deepEqual(await pending, ["brady@example.com", "secret-password"]);
+  let echoed = "";
+  output.on("data", (d) => { echoed += d; });
+  await new Promise((r) => setImmediate(r));
+  assert.doesNotMatch(echoed, /secret-password|brady@example.com/);
+});
+
+test("an empty lock older than 10 seconds is taken over, and a live lock is kept", async (t) => {
+  const home = temp(t);
+  const lock = LiftbookSession.lockPath(home);
+  fs.writeFileSync(lock, "", { mode: 0o600 });
+  const old = new Date(Date.now() - 11_000);
+  fs.utimesSync(lock, old, old);
+  const ran = await LiftbookSession.withLock(home, async () => "ok");
+  assert.equal(ran, "ok");
+  assert.equal(fs.existsSync(lock), false);
+  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "held", at: Date.now() }) + "\n", { mode: 0o600 });
+  const started = Date.now();
+  await assert.rejects(LiftbookSession.withLock(home, async () => "nope", { waitMs: 250 }), /still running/);
+  assert.ok(Date.now() - started >= 200);
+  assert.equal(JSON.parse(fs.readFileSync(lock, "utf8")).token, "held");
 });
 
 

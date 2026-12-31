@@ -1,4 +1,5 @@
 // Liftbook sign-in: store only the refresh token. Password and access tokens are never written.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
@@ -8,8 +9,13 @@ import { LiftbookAuth } from "./liftbook.mjs";
 export class LiftbookSession {
   static FILE = "liftbook-session";
   static LOCK = "strength.lock";
+  static LOCK_INVALID_MS = 10_000;
+  static LOCK_MAX_AGE_MS = 10 * 60_000;
+  static LOCK_REFRESH_MS = 5_000;
+  static LOCK_WAIT_MS = 120_000;
 
   static path(home) { return path.join(home, LiftbookSession.FILE); }
+  static lockPath(home) { return path.join(home, LiftbookSession.LOCK); }
 
   static read(home) {
     const file = LiftbookSession.path(home);
@@ -28,38 +34,113 @@ export class LiftbookSession {
     Files.writeAtomic(LiftbookSession.path(home), JSON.stringify({ refresh }) + "\n");
   }
 
-  /** One sync at a time: daily and a manual strength-sync share this lock. */
-  static async withLock(home, fn) {
-    const file = path.join(home, LiftbookSession.LOCK);
+  static lockBody(token) {
+    return JSON.stringify({ pid: process.pid, token, at: Date.now() }) + "\n";
+  }
+
+  static readLock(file) {
+    const st = fs.statSync(file);
+    const raw = fs.readFileSync(file, "utf8");
+    let data = null;
+    try { data = JSON.parse(raw); } catch {}
+    const valid = data && Number.isInteger(data.pid) && data.pid > 0 && data.token && Number.isFinite(data.at);
+    return { st, data: valid ? data : null, age: Date.now() - st.mtimeMs };
+  }
+
+  static alive(pid) {
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  }
+
+  static staleLock(info) {
+    if (!info.data) return info.age >= LiftbookSession.LOCK_INVALID_MS;
+    if (!LiftbookSession.alive(info.data.pid)) return true;
+    return Date.now() - info.data.at >= LiftbookSession.LOCK_MAX_AGE_MS;
+  }
+
+  /** Create the lock from a fully written temp file so a crash cannot leave an empty lock. */
+  static createLock(file, token) {
+    const tmp = `${file}.${process.pid}.${token}.new`;
+    try {
+      const fd = fs.openSync(tmp, "w", 0o600);
+      try { fs.writeFileSync(fd, LiftbookSession.lockBody(token)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.linkSync(tmp, file);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw e;
+    }
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+
+  /** Rename the stale lock away so only one waiter can take it over. */
+  static stealLock(file, token) {
+    const stolen = `${file}.stale.${token}`;
+    fs.renameSync(file, stolen);
+    try { fs.unlinkSync(stolen); } catch {}
+  }
+
+  static ownsLock(file, token) {
+    try { return LiftbookSession.readLock(file).data?.token === token; } catch { return false; }
+  }
+
+  static refreshLock(file, token) {
+    if (!LiftbookSession.ownsLock(file, token)) return;
+    Files.writeAtomic(file, LiftbookSession.lockBody(token));
+  }
+
+  static releaseLock(file, token) {
+    if (LiftbookSession.ownsLock(file, token)) try { fs.unlinkSync(file); } catch {}
+  }
+
+  /** One sync at a time: daily, strength-sync and liftbook-connect share this lock. */
+  static async withLock(home, fn, { waitMs = LiftbookSession.LOCK_WAIT_MS } = {}) {
+    const file = LiftbookSession.lockPath(home);
+    const token = crypto.randomBytes(16).toString("hex");
     const started = Date.now();
     for (;;) {
       try {
-        fs.writeFileSync(file, String(process.pid), { flag: "wx", mode: 0o600 });
+        LiftbookSession.createLock(file, token);
         break;
       } catch (e) {
-        if (e.code !== "EEXIST") throw new UserError("Could not lock the strength sync.");
-        let pid = 0;
-        try { pid = Number(fs.readFileSync(file, "utf8")); } catch { continue; }
-        try { if (pid) process.kill(pid, 0); }
-        catch { try { fs.unlinkSync(file); } catch {} continue; }
-        if (Date.now() - started > 120_000) throw new UserError("Another strength sync is still running.");
+        if (e.code !== "EEXIST") {
+          try { if (LiftbookSession.ownsLock(file, token)) fs.unlinkSync(file); } catch {}
+          throw new UserError("Could not lock the strength sync.");
+        }
+        let info;
+        try { info = LiftbookSession.readLock(file); }
+        catch (err) {
+          if (err.code === "ENOENT") continue;
+          if (Date.now() - started > waitMs) throw new UserError("Another strength sync is still running.");
+          await new Promise((r) => setTimeout(r, 100));
+          continue;
+        }
+        if (LiftbookSession.staleLock(info)) {
+          try { LiftbookSession.stealLock(file, token); } catch {}
+          continue;
+        }
+        if (Date.now() - started > waitMs) throw new UserError("Another strength sync is still running.");
         await new Promise((r) => setTimeout(r, 100));
       }
     }
+    const beat = setInterval(() => { try { LiftbookSession.refreshLock(file, token); } catch {} }, LiftbookSession.LOCK_REFRESH_MS);
+    beat.unref?.();
     try { return await fn(); }
-    finally { try { fs.unlinkSync(file); } catch {} }
+    finally {
+      clearInterval(beat);
+      LiftbookSession.releaseLock(file, token);
+    }
   }
 
   static async askLines(prompts, input = process.stdin, output = process.stdout) {
     const rl = readline.createInterface({ input, output, terminal: !!input.isTTY });
     const lines = rl[Symbol.asyncIterator]();
     const answers = [];
+    const hide = prompts.some((p) => p.hidden);
+    if (hide) rl._writeToOutput = () => {};
     try {
       for (const prompt of prompts) {
         output.write(prompt.text);
-        if (prompt.hidden) rl._writeToOutput = () => {};
         answers.push(String((await lines.next()).value ?? ""));
-        if (prompt.hidden) { rl._writeToOutput = (s) => output.write(s); output.write("\n"); }
+        if (hide) output.write("\n");
       }
       return answers;
     } finally { rl.close(); }
@@ -99,9 +180,11 @@ export class LiftbookSession {
 
   static async login(home, { url, anonKey, email, password, fetch = globalThis.fetch, log = console.log } = {}) {
     if (!url || !anonKey) throw new UserError("Set LIFTBOOK_SUPABASE_URL and LIFTBOOK_SUPABASE_ANON_KEY first.");
-    const next = await LiftbookSession.tokenRequest(url, anonKey, { grant_type: "password", email, password }, fetch);
-    LiftbookSession.write(home, next.refresh_token);
-    LiftbookAuth.requireAuthenticated(next.access_token);
-    log("Liftbook is connected. The password was not stored.");
+    return LiftbookSession.withLock(home, async () => {
+      const next = await LiftbookSession.tokenRequest(url, anonKey, { grant_type: "password", email, password }, fetch);
+      LiftbookSession.write(home, next.refresh_token);
+      LiftbookAuth.requireAuthenticated(next.access_token);
+      log("Liftbook is connected. The password was not stored.");
+    });
   }
 }

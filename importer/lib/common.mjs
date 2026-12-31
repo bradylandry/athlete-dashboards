@@ -57,12 +57,14 @@ export class Files {
       try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
       fs.renameSync(tmp, file);
       fs.chmodSync(file, 0o600);
-      const dir = fs.openSync(path.dirname(file), "r");
-      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
     } catch (e) {
       try { fs.unlinkSync(tmp); } catch {}
       throw new UserError(`Could not save ${path.basename(file)}.`);
     }
+    try {
+      const dir = fs.openSync(path.dirname(file), "r");
+      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+    } catch {}
   }
 }
 
