@@ -58,44 +58,58 @@ export class StrengthMath {
 
 export class StrengthDedupe {
   static OPEN_MS = 3 * 60 * 60 * 1000;
+  static NEAR_MS = 15 * 60 * 1000;
+
+  static isOpen(w) {
+    return !!w?.open || w?.end == null || w.end === w.start;
+  }
 
   static endOf(w) {
-    if (w?.end != null && w.end !== w.start) return w.end;
+    if (!StrengthDedupe.isOpen(w)) return w.end;
     return (w?.start ?? 0) + StrengthDedupe.OPEN_MS;
+  }
+
+  static namesOf(workout) {
+    return new Set((workout.exercises || []).map((e) => ExerciseMap.canonical(e.name)).filter(Boolean));
+  }
+
+  static shareLift(a, b) {
+    const names = StrengthDedupe.namesOf(a);
+    return [...StrengthDedupe.namesOf(b)].some((n) => names.has(n));
   }
 
   static timesOverlap(a, b) {
     if (a?.start == null || b?.start == null) return false;
-    const ae = StrengthDedupe.endOf(a), be = StrengthDedupe.endOf(b);
-    return a.start < be && b.start < ae;
-  }
-
-  static namesOf(workout) {
-    return new Set((workout.exercises || []).map((e) => ExerciseMap.canonical(e.name)));
+    if (StrengthDedupe.isOpen(a) || StrengthDedupe.isOpen(b)) {
+      const dt = Math.abs(a.start - b.start);
+      if (dt <= StrengthDedupe.NEAR_MS) return true;
+      return dt < StrengthDedupe.OPEN_MS && StrengthDedupe.shareLift(a, b);
+    }
+    return a.start < b.end && b.start < a.end;
   }
 
   /**
    * Hevy and Liftbook are the same session only when their times overlap.
-   * Compare each Hevy workout with the union of exercises of every overlapping
-   * Liftbook session, using only Liftbook's own lifts. Liftbook wins per exercise;
-   * Hevy-only lifts are kept once. Non-overlapping same-day sessions both count.
+   * An open-ended session merges only when the starts are within 15 minutes,
+   * or within 3 hours and the sessions share a lift. Real end times use overlap.
+   * Compare each Hevy workout with the current lifts of every overlapping
+   * Liftbook session, including accessories already copied. Liftbook wins per
+   * exercise. Every block of a Hevy-only lift from one Hevy workout is copied
+   * once; a later Hevy workout does not copy that lift again.
    */
   static workouts(list) {
     const liftbook = [], hevy = [], other = [];
-    for (const w of list || []) (w.source === "liftbook" ? liftbook : w.source === "hevy" ? hevy : other).push({ ...w, exercises: [...(w.exercises || [])], own: undefined });
+    for (const w of list || []) (w.source === "liftbook" ? liftbook : w.source === "hevy" ? hevy : other).push({ ...w, exercises: [...(w.exercises || [])] });
     const kept = liftbook;
     for (const w of hevy) {
       const hits = kept.filter((k) => k.source === "liftbook" && StrengthDedupe.timesOverlap(k, w))
         .sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || String(a.title || "").localeCompare(String(b.title || "")));
       if (!hits.length) { kept.push(w); continue; }
       const present = new Set(hits.flatMap((k) => [...StrengthDedupe.namesOf(k)]));
-      const extra = [];
-      for (const e of w.exercises || []) {
+      const extra = (w.exercises || []).filter((e) => {
         const name = ExerciseMap.canonical(e.name);
-        if (!name || present.has(name)) continue;
-        extra.push(e);
-        present.add(name);
-      }
+        return name && !present.has(name);
+      });
       if (extra.length) hits[0].exercises.push(...extra);
     }
     for (const w of kept) delete w.own;

@@ -158,6 +158,14 @@ test("overlapping times merge; Liftbook wins per exercise; Hevy-only lifts stay;
   ]);
   assert.equal(shared.length, 1);
   assert.equal(shared[0].exercises.filter((e) => e.name === "Barbell curl").length, 1);
+  assert.equal(StrengthMath.sessionTonnage(shared[0]), 700);
+  const repeated = StrengthDedupe.workouts([
+    { source: "liftbook", date: "2026-03-02", title: "LB", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T19:00:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] },
+    { source: "hevy", date: "2026-03-02", title: "Hevy curls", start: at("2026-03-02T17:10:00Z"), end: at("2026-03-02T17:50:00Z"), exercises: [{ name: "Barbell curl", sets: [{ kg: 30, reps: 10 }] }, { name: "Barbell curl", sets: [{ kg: 25, reps: 12 }] }] },
+  ]);
+  assert.equal(repeated.length, 1);
+  assert.equal(repeated[0].exercises.filter((e) => e.name === "Barbell curl").length, 2);
+  assert.equal(StrengthMath.sessionTonnage(repeated[0]), 1000);
   const laterFirst = StrengthDedupe.workouts([
     { source: "liftbook", date: "2026-03-02", title: "LB later", start: at("2026-03-02T17:40:00Z"), end: at("2026-03-02T18:20:00Z"), exercises: [{ name: "Squat", sets: [{ kg: 100, reps: 5 }] }] },
     { source: "liftbook", date: "2026-03-02", title: "LB earlier", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T17:50:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] },
@@ -177,6 +185,21 @@ test("a Hevy workout with a missing or zero-length end merges with a Liftbook se
   assert.equal(StrengthDedupe.workouts([missing, liftbook]).length, 1);
   assert.equal(StrengthDedupe.workouts([zero, liftbook]).length, 1);
   assert.equal(StrengthDedupe.workouts([{ ...missing, end: missing.start, open: false }, liftbook]).length, 1);
+});
+
+test("an open-ended session does not swallow a later different lift", () => {
+  const openHevy = { source: "hevy", date: "2026-03-02", title: "Open bench", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T17:00:00Z"), open: true, exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] };
+  const openLb = { source: "liftbook", date: "2026-03-02", title: "Open bench", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T20:00:00Z"), open: true, exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] };
+  const squat = (start) => ({ source: "liftbook", date: "2026-03-02", title: "Squat", start: at(start), end: at("2026-03-02T21:00:00Z"), exercises: [{ name: "Squat", sets: [{ kg: 100, reps: 5 }] }] });
+  const hevySquat = (start) => ({ source: "hevy", date: "2026-03-02", title: "Squat", start: at(start), end: at("2026-03-02T21:00:00Z"), exercises: [{ name: "Squat", sets: [{ kg: 100, reps: 5 }] }] });
+  for (const start of ["2026-03-02T18:00:00Z", "2026-03-02T18:30:00Z", "2026-03-02T19:59:00Z"]) {
+    assert.equal(StrengthDedupe.workouts([openHevy, squat(start)]).length, 2, start);
+    assert.equal(StrengthDedupe.workouts([openLb, hevySquat(start)]).length, 2, start);
+  }
+  const benchLater = { source: "liftbook", date: "2026-03-02", title: "Bench later", start: at("2026-03-02T18:00:00Z"), end: at("2026-03-02T19:00:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] };
+  assert.equal(StrengthDedupe.workouts([openHevy, benchLater]).length, 1);
+  assert.equal(StrengthDedupe.workouts([openHevy, squat("2026-03-02T20:00:00Z")]).length, 2);
+  assert.equal(StrengthDedupe.workouts([openLb, hevySquat("2026-03-02T20:00:00Z")]).length, 2);
 });
 
 test("Hevy pages workouts, accepts an empty account, retries 429, and stores rpe separately", async () => {
