@@ -1,0 +1,92 @@
+{
+  "workouts": [
+    {
+      "id": "lb-overlap",
+      "user_id": "user-1",
+      "title": "Liftbook push",
+      "started_at": "2026-03-02T17:05:00+00:00",
+      "ended_at": "2026-03-02T18:10:00+00:00",
+      "deleted_at": null,
+      "workout_exercises": [
+        {
+          "position": 0,
+          "deleted_at": null,
+          "exercises": { "name": "Bench Press", "unilateral": false },
+          "sets": [
+            { "set_number": 1, "weight": 176.37, "reps": 5, "reps_from_failure": 2, "completed": true, "set_type": "work", "deleted_at": null },
+            { "set_number": 2, "weight": 176.37, "reps": 5, "reps_from_failure": 1, "completed": true, "set_type": "work", "deleted_at": null }
+          ]
+        },
+        {
+          "position": 1,
+          "deleted_at": null,
+          "exercises": { "name": "Overhead Press", "unilateral": false },
+          "sets": [
+            { "set_number": 1, "weight": 110.23, "reps": 5, "reps_from_failure": null, "completed": true, "set_type": "work", "deleted_at": null }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lb-legs",
+      "user_id": "user-1",
+      "title": "Liftbook legs",
+      "started_at": "2026-02-23T18:00:00+00:00",
+      "ended_at": "2026-02-23T19:00:00+00:00",
+      "deleted_at": null,
+      "workout_exercises": [
+        {
+          "position": 0,
+          "deleted_at": null,
+          "exercises": { "name": "Back Squat", "unilateral": false },
+          "sets": [
+            { "set_number": 1, "weight": 225, "reps": 5, "reps_from_failure": 2, "completed": true, "set_type": "work", "deleted_at": null }
+          ]
+        },
+        {
+          "position": 1,
+          "deleted_at": null,
+          "exercises": { "name": "Deadlift", "unilateral": false },
+          "sets": [
+            { "set_number": 1, "weight": 275, "reps": 3, "reps_from_failure": 1, "completed": true, "set_type": "work", "deleted_at": null }
+          ]
+        },
+        {
+          "position": 2,
+          "deleted_at": null,
+          "exercises": { "name": "Kettlebell Swing", "unilateral": false },
+          "sets": [
+            { "set_number": 1, "weight": 53, "reps": 15, "reps_from_failure": null, "completed": true, "set_type": "work", "deleted_at": null }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lb-old",
+      "user_id": "user-1",
+      "title": "2023 bench",
+      "started_at": "2023-06-12T16:00:00+00:00",
+      "ended_at": "2023-06-12T16:40:00+00:00",
+      "deleted_at": null,
+      "workout_exercises": [
+        {
+          "position": 0,
+          "deleted_at": null,
+          "exercises": { "name": "Bench Press", "unilateral": false },
+          "sets": [
+            { "set_number": 1, "weight": 155, "reps": 5, "reps_from_failure": 3, "completed": true, "set_type": "work", "deleted_at": null }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lb-deleted",
+      "user_id": "user-1",
+      "title": "gone",
+      "started_at": "2026-03-02T08:00:00+00:00",
+      "ended_at": "2026-03-02T08:30:00+00:00",
+      "deleted_at": "2026-03-03T00:00:00+00:00",
+      "workout_exercises": []
+    }
+  ]
+}

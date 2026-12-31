@@ -1,11 +1,13 @@
-# Apple Health and Oura importer
+# Apple Health, Oura, Hevy and Liftbook importer
 
 Runs on your Mac (a Mac mini that stays on) and builds the Today dashboard from your own data, without athletedata. Your health data and secrets stay on that Mac. Nothing here uploads them.
 
 ```
 iPhone (Health Auto Export) --Tailscale--> Mac mini: receiver --\
 Apple's export.zip ------------------------> import ------------+--> private folder --> build.mjs --> today.html
-Oura's servers <---------------------------- daily oura-sync --/
+Oura's servers <---------------------------- daily oura-sync --+
+Hevy API (HEVY_API_KEY) ------------------- daily strength-sync +
+Liftbook Supabase (read-only key) --------- daily strength-sync /
 ```
 
 Needs Node 24 or newer (`brew install node`). No `npm install`.
@@ -46,7 +48,25 @@ Each sync starts 14 days (workouts: 30) before the newest day Oura has sent so f
 
 If Oura ever says to reconnect, run `oura-connect` again.
 
-## 3. Automatic updates from the iPhone
+## 3. Hevy and Liftbook
+
+These stay on the Mac. Keys are read from the environment and never written to the repository or the logs.
+
+```
+export HEVY_API_KEY=...                              # Hevy Pro, Settings → Developer
+export LIFTBOOK_SUPABASE_URL=https://<project>.supabase.co
+export LIFTBOOK_SUPABASE_READONLY_KEY=...            # a key that can SELECT workouts, exercises and sets
+# optional, when the key can see more than one account:
+export LIFTBOOK_USER_ID=...
+node importer/cli.mjs strength-sync
+node importer/cli.mjs build
+```
+
+If a variable is missing, that source is skipped and the rest of the importer still runs. Liftbook is read with GET only. History from 2023 is kept. The same session in both apps (same day and at least one shared exercise) is counted once; Liftbook wins.
+
+launchd does not inherit your shell. Put the same variables in the daily job's environment if you want the morning run to refresh strength data. Do not commit them.
+
+## 4. Automatic updates from the iPhone
 
 You need [Tailscale](https://tailscale.com) on both devices, and the Health Auto Export app (automations are a paid feature of that app). Find the Mac's Tailscale address with `tailscale ip -4` (it starts with `100.`).
 
@@ -78,7 +98,7 @@ To catch up a longer gap, or something that reached the iPhone late (for example
 
 The connection is plain HTTP inside Tailscale's encrypted network. If the app refuses `http`, keep the receiver on its default `127.0.0.1` and run `tailscale serve --bg 8787`, then use the `https://…ts.net/health-data` address it prints. Do not use `tailscale funnel`: that is public.
 
-## 4. Run it every day
+## 5. Run it every day
 
 This writes two launchd files into the private folder. It installs nothing.
 
@@ -94,7 +114,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.athlete-dashboards.r
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.athlete-dashboards.daily.plist
 ```
 
-To turn one off: `launchctl bootout gui/$(id -u)/com.athlete-dashboards.daily`, then delete its file. These run while you are logged in, so turn on automatic login if the Mac restarts unattended. The daily job syncs Oura and rebuilds. Logs are in the private folder under `logs/`. If you move the repository, run `schedule` again.
+To turn one off: `launchctl bootout gui/$(id -u)/com.athlete-dashboards.daily`, then delete its file. These run while you are logged in, so turn on automatic login if the Mac restarts unattended. The daily job syncs Oura, then Hevy and Liftbook when their variables are set, and rebuilds. Logs are in the private folder under `logs/`. If you move the repository, run `schedule` again.
 
 ## Options
 
@@ -111,12 +131,15 @@ To turn one off: `launchctl bootout gui/$(id -u)/com.athlete-dashboards.daily`, 
 - **HRV and resting heart rate:** if Oura has any, only Oura is used, because Apple measures them differently. Resting heart rate from Oura is the night's lowest heart rate.
 - **A day with both samples and a daily value** (HRV, resting heart rate, weight): the samples from the full export are used, unless Health Auto Export sent the daily value after that export was made.
 - **Missing values** stay empty. No goals, races or checklist are added.
+- **Strength:** Hevy and Liftbook sessions on the same day that share a mapped exercise count once. Liftbook is kept.
 
 ## Limits
 
 - The template's captions and footer still say "athletedata", although the numbers come from this importer. The design was deliberately not changed.
 - A workout or sample you delete in Apple Health or Oura stays in the importer. To start over, delete `health.db` (only that file; it keeps your Oura sign-in), import again and run `oura-sync`.
-- No training load, fitness/fatigue, strength sets, nutrition, splits, route map or workout titles.
+- Strength sets come from Hevy and Liftbook. There is still no training load, fitness/fatigue, nutrition, splits, route map or Apple Health workout titles.
+- Liftbook stores pounds; the importer converts them to kilograms. Hevy already sends kilograms.
+- Estimated 1RM uses Epley: weight × (1 + reps/30). A 1-rep set is the weight. Sets over 12 reps are left out.
 
 ## Tests
 

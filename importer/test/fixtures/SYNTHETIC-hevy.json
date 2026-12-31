@@ -1,0 +1,43 @@
+{
+  "page": 1,
+  "page_count": 1,
+  "workouts": [
+    {
+      "id": "hevy-overlap",
+      "title": "Push day",
+      "start_time": "2026-03-02T17:00:00Z",
+      "end_time": "2026-03-02T18:00:00Z",
+      "exercises": [
+        {
+          "title": "Bench Press (Barbell)",
+          "sets": [
+            { "type": "warmup", "weight_kg": 40, "reps": 10, "rpe": null },
+            { "type": "normal", "weight_kg": 80, "reps": 5, "rpe": 8 },
+            { "type": "normal", "weight_kg": 80, "reps": 5, "rpe": 8.5 }
+          ]
+        },
+        {
+          "title": "Overhead Press (Barbell)",
+          "sets": [
+            { "type": "normal", "weight_kg": 50, "reps": 5, "rpe": null }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hevy-only",
+      "title": "Hevy accessories",
+      "start_time": "2026-03-01T12:00:00Z",
+      "end_time": "2026-03-01T12:40:00Z",
+      "exercises": [
+        {
+          "title": "Kettlebell Swing",
+          "sets": [
+            { "type": "normal", "weight_kg": 24, "reps": 20, "rpe": null },
+            { "type": "normal", "weight_kg": 24, "reps": 20, "rpe": null }
+          ]
+        }
+      ]
+    }
+  ]
+}

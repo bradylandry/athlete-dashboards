@@ -64,7 +64,7 @@ Only `pulled_at` is required. Leave out what you do not have.
 | `thresholds` | `{lthr_bpm_run, threshold_pace_sec_per_km}` |
 | `integrations` | list of `{id, name, state, days, first, last, what}` from `get_connection_status` and `get_data_coverage`. `id` such as garmin, strava, apple_health, intervals, wahoo, trainingpeaks |
 | `devices` | list of `{name, what}` |
-| `strength` | `{sessions, next}`. Session: `{date, title, exercises: [{name, muscles, sets: [[reps, kg]]}]}`. Next: `{title, when, min, exercises: [[name, prescription]]}` |
+| `strength` | `{sessions, next, source}`. Session: `{date, title, exercises: [{name, muscles, sets: [[reps, kg]] or [[reps, kg, rir]]}]}`. Next: `{title, when, min, exercises: [[name, prescription]]}`. `source` is the app the sets came from |
 | `nutrition` | `{targets, days, meals_today, sources}`. Targets and days: `kcal, protein, carbs, fat`, days also `date`. Meals also `name`. Sources: `{app: number of logs}` |
 | `featured_workout` | `{date, name, sec}` for the workout in `stream.csv` |
 

@@ -12,10 +12,11 @@ const HELP = `node importer/cli.mjs <command>
   oura-setup                save your Oura application's client ID and secret
   oura-connect              sign in to Oura
   oura-sync [--full]        pull new Oura data
+  strength-sync             pull Hevy and Liftbook workouts
   import <file>             export.zip, export.xml or a Health Auto Export .json
   receive [--host IP]       accept Health Auto Export uploads (default 127.0.0.1:8787)
   build [today|year|wrapped]
-  daily                     oura-sync (if connected), then build
+  daily                     oura-sync (if connected), strength-sync, then build
   schedule [--host IP] [--hour 6]   write launchd files (installs nothing)
   status                    what has been imported
 
@@ -46,6 +47,7 @@ class Cli {
     const { OuraAuth, OuraImport } = await import("./lib/oura.mjs");
     const { Receiver } = await import("./lib/receiver.mjs");
     const { Dashboard } = await import("./lib/dashboard.mjs");
+    const { StrengthImport } = await import("./lib/strength-import.mjs");
     const home = Files.home(values.home);
     const port = Number(values.port ?? Receiver.PORT), host = values.host ?? "127.0.0.1";
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError("--port must be a number from 1 to 65535.");
@@ -73,6 +75,11 @@ class Cli {
         break;
       }
       case "oura-sync": await sync(); break;
+      case "strength-sync": {
+        const result = await StrengthImport.sync(home);
+        if (result.failed.length) { console.error("What failed keeps the data imported earlier."); process.exitCode = 1; }
+        break;
+      }
       case "import": {
         if (!arg) throw new UserError("Give the file: import <export.zip>");
         const { ExportFile } = await import("./lib/apple.mjs");
@@ -91,6 +98,8 @@ class Cli {
       }
       case "daily": {
         if ((await OuraAuth.status(home)).configured) await sync();
+        const strength = await StrengthImport.sync(home);
+        if (strength.failed.length) process.exitCode = 1;
         console.log(`Page: ${Dashboard.build(home, "today")}`);
         break;
       }
@@ -109,6 +118,9 @@ class Cli {
         for (const s of data.oura_synced || []) console.log(`Oura ${s.endpoint}: last successful pull ${s.day}`);
         const o = await OuraAuth.status(home);
         console.log(`Oura: ${o.connected ? "connected" : o.configured ? "set up, not connected" : "not set up"}`);
+        const hevy = (data.strength_workout || []).filter((w) => w.source === "hevy").length, liftbook = (data.strength_workout || []).filter((w) => w.source === "liftbook").length;
+        console.log(`Hevy: ${process.env.HEVY_API_KEY ? `${hevy} workouts` : "HEVY_API_KEY is not set"}`);
+        console.log(`Liftbook: ${process.env.LIFTBOOK_SUPABASE_URL && process.env.LIFTBOOK_SUPABASE_READONLY_KEY ? `${liftbook} workouts` : "LIFTBOOK_SUPABASE_URL or LIFTBOOK_SUPABASE_READONLY_KEY is not set"}`);
         break;
       }
       default: throw new UserError(`Unknown command "${command}".\n\n${HELP}`);
