@@ -95,7 +95,7 @@ class Cli {
         await loadStrength();
         const { LiftbookSession } = await import("./lib/liftbook-session.mjs");
         const [email, password] = await LiftbookSession.askLines([
-          { text: "Liftbook email: " },
+          { text: "Liftbook email (not shown): " },
           { text: "Liftbook password (not shown): ", hidden: true },
         ]);
         await LiftbookSession.login(home, { url: process.env.LIFTBOOK_SUPABASE_URL, anonKey: process.env.LIFTBOOK_SUPABASE_ANON_KEY, email: email.trim(), password });

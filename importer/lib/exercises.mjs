@@ -149,7 +149,7 @@ export class ExerciseMap {
     const counts = {};
     for (const name of names || []) {
       const key = ExerciseMap.normalize(name);
-      if (!key || ExerciseMap.#ALIASES[key]) continue;
+      if (!key || ExerciseMap.#ALIASES[key] || ExerciseMap.muscles(name).length) continue;
       counts[key] = (counts[key] || 0) + 1;
     }
     return counts;

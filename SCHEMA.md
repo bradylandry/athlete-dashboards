@@ -24,7 +24,7 @@ All files go in `data/`. CSV files have a header row and use a comma. Put quotes
 
 One row per day. Wrapped reads only `sleep_min`, `rhr`, `hrv` and `weight_kg`, for every day of 2026 you have.
 
-`date,ctl,atl,tsb,load,rhr,hrv,hrv_baseline,rhr_baseline,sleep_min,sleep_score,deep_min,rem_min,light_min,awake_min,sleep_need_min,sleep_debt_min,readiness,verdict,steps,acwr,stress,battery_charged,battery_drained,sleep_source,hrv_source,rhr_source,weight_kg`
+`date,ctl,atl,tsb,load,rhr,hrv,hrv_baseline,rhr_baseline,sleep_min,sleep_score,deep_min,rem_min,light_min,awake_min,sleep_need_min,sleep_debt_min,readiness,verdict,steps,acwr,stress,battery_charged,battery_drained,sleep_source,readiness_source,hrv_source,rhr_source,weight_kg`
 
 | From `get_daily_metrics` | Column |
 |---|---|
@@ -35,6 +35,7 @@ One row per day. Wrapped reads only `sleep_min`, `rhr`, `hrv` and `weight_kg`, f
 | `recoveryScore`, or else `readinessScoreV2`, or else `readinessScore` | `readiness` (use the same one for all days) |
 | `readinessVerdict` | `verdict`: go_hard, steady, easy or rest |
 | `sleepSource`, `hrvSource`, `restingHrSource` | `sleep_source`, `hrv_source`, `rhr_source` |
+| importer Oura readiness | `readiness_source` |
 
 Sleep stages come from the sleep tools, stress and body battery from the wearable's own tools. `weight_kg` (wrapped only) is the body weight in kilograms on the days it was measured, from the app's `..._get_body_composition` tool.
 

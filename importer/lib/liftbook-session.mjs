@@ -1,17 +1,14 @@
 // Liftbook sign-in: store only the refresh token. Password and access tokens are never written.
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import { DatabaseSync } from "node:sqlite";
 import { Files, UserError } from "./common.mjs";
 import { LiftbookAuth } from "./liftbook.mjs";
 
 export class LiftbookSession {
   static FILE = "liftbook-session";
-  static LOCK = "strength.lock";
-  static LOCK_INVALID_MS = 10_000;
-  static LOCK_MAX_AGE_MS = 10 * 60_000;
-  static LOCK_REFRESH_MS = 5_000;
+  static LOCK = "strength-lock.db";
   static LOCK_WAIT_MS = 120_000;
 
   static path(home) { return path.join(home, LiftbookSession.FILE); }
@@ -34,99 +31,41 @@ export class LiftbookSession {
     Files.writeAtomic(LiftbookSession.path(home), JSON.stringify({ refresh }) + "\n");
   }
 
-  static lockBody(token) {
-    return JSON.stringify({ pid: process.pid, token, at: Date.now() }) + "\n";
+  static busy(error) {
+    return /busy|locked/i.test(String(error?.message || error || ""));
   }
 
-  static readLock(file) {
-    const st = fs.statSync(file);
-    const raw = fs.readFileSync(file, "utf8");
-    let data = null;
-    try { data = JSON.parse(raw); } catch {}
-    const valid = data && Number.isInteger(data.pid) && data.pid > 0 && data.token && Number.isFinite(data.at);
-    return { st, data: valid ? data : null, age: Date.now() - st.mtimeMs };
-  }
-
-  static alive(pid) {
-    try { process.kill(pid, 0); return true; } catch { return false; }
-  }
-
-  static staleLock(info) {
-    if (!info.data) return info.age >= LiftbookSession.LOCK_INVALID_MS;
-    if (!LiftbookSession.alive(info.data.pid)) return true;
-    return Date.now() - info.data.at >= LiftbookSession.LOCK_MAX_AGE_MS;
-  }
-
-  /** Create the lock from a fully written temp file so a crash cannot leave an empty lock. */
-  static createLock(file, token) {
-    const tmp = `${file}.${process.pid}.${token}.new`;
+  static openLock(file) {
     try {
-      const fd = fs.openSync(tmp, "w", 0o600);
-      try { fs.writeFileSync(fd, LiftbookSession.lockBody(token)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-      fs.linkSync(tmp, file);
-    } catch (e) {
-      try { fs.unlinkSync(tmp); } catch {}
-      throw e;
+      Files.privateFile(file);
+      const db = new DatabaseSync(file);
+      db.exec("PRAGMA busy_timeout = 0;");
+      return db;
+    } catch {
+      throw new UserError(`Could not open ${path.basename(file)}.`);
     }
-    try { fs.unlinkSync(tmp); } catch {}
   }
 
-  /** Rename the stale lock away so only one waiter can take it over. */
-  static stealLock(file, token) {
-    const stolen = `${file}.stale.${token}`;
-    fs.renameSync(file, stolen);
-    try { fs.unlinkSync(stolen); } catch {}
-  }
-
-  static ownsLock(file, token) {
-    try { return LiftbookSession.readLock(file).data?.token === token; } catch { return false; }
-  }
-
-  static refreshLock(file, token) {
-    if (!LiftbookSession.ownsLock(file, token)) return;
-    Files.writeAtomic(file, LiftbookSession.lockBody(token));
-  }
-
-  static releaseLock(file, token) {
-    if (LiftbookSession.ownsLock(file, token)) try { fs.unlinkSync(file); } catch {}
-  }
-
-  /** One sync at a time: daily, strength-sync and liftbook-connect share this lock. */
+  /** One sync at a time: daily, strength-sync and liftbook-connect share this SQLite lock. */
   static async withLock(home, fn, { waitMs = LiftbookSession.LOCK_WAIT_MS } = {}) {
     const file = LiftbookSession.lockPath(home);
-    const token = crypto.randomBytes(16).toString("hex");
+    const db = LiftbookSession.openLock(file);
     const started = Date.now();
-    for (;;) {
-      try {
-        LiftbookSession.createLock(file, token);
-        break;
-      } catch (e) {
-        if (e.code !== "EEXIST") {
-          try { if (LiftbookSession.ownsLock(file, token)) fs.unlinkSync(file); } catch {}
-          throw new UserError("Could not lock the strength sync.");
-        }
-        let info;
-        try { info = LiftbookSession.readLock(file); }
-        catch (err) {
-          if (err.code === "ENOENT") continue;
+    try {
+      for (;;) {
+        try {
+          db.exec("BEGIN EXCLUSIVE");
+          break;
+        } catch (e) {
+          if (!LiftbookSession.busy(e)) throw new UserError(`Could not open ${path.basename(file)}.`);
           if (Date.now() - started > waitMs) throw new UserError("Another strength sync is still running.");
           await new Promise((r) => setTimeout(r, 100));
-          continue;
         }
-        if (LiftbookSession.staleLock(info)) {
-          try { LiftbookSession.stealLock(file, token); } catch {}
-          continue;
-        }
-        if (Date.now() - started > waitMs) throw new UserError("Another strength sync is still running.");
-        await new Promise((r) => setTimeout(r, 100));
       }
-    }
-    const beat = setInterval(() => { try { LiftbookSession.refreshLock(file, token); } catch {} }, LiftbookSession.LOCK_REFRESH_MS);
-    beat.unref?.();
-    try { return await fn(); }
-    finally {
-      clearInterval(beat);
-      LiftbookSession.releaseLock(file, token);
+      return await fn();
+    } finally {
+      try { db.exec("COMMIT"); } catch {}
+      try { db.close(); } catch {}
     }
   }
 

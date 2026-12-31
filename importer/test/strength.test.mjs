@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { Files, Time } from "../lib/common.mjs";
@@ -64,7 +64,7 @@ test("exercise names map to one canonical lift", () => {
   assert.deepEqual(ExerciseMap.muscles("Pull Up (Weighted)"), ["lats", "biceps"]);
   assert.notEqual(ExerciseMap.canonical("Hammer Curl (Dumbbell)"), "Hammer curl");
   assert.notEqual(ExerciseMap.canonical("Pull Up (Weighted)"), "Pull-up");
-  assert.deepEqual(ExerciseMap.unmappedCounts(["Bench Press (Barbell)", "Zercher Hold", "Zercher Hold"]), { "zercher hold": 2 });
+  assert.deepEqual(ExerciseMap.unmappedCounts(["Bench Press (Barbell)", "Hammer Curl (Dumbbell)", "Zercher Hold", "Zercher Hold"]), { "zercher hold": 2 });
 });
 
 test("Epley e1RM uses weight times (1 + reps/30); a single is the weight", () => {
@@ -531,20 +531,20 @@ test("recovery label names sleep and readiness sources", () => {
   const derived = deriveToday({
     profile: { pulled_at: TODAY, strength: { sessions: [{ date: "2026-03-02", title: "Gym", source: "hevy", exercises: [{ name: "Bench press", sets: [[5, 80]] }] }] } },
     activities: [],
-    daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420, sleep_source: "Apple Health" }],
+    daily: [{ date: "2026-03-02", readiness: 77, readiness_source: "Oura", sleep_min: 420, sleep_source: "Apple Health" }],
   });
   assert.equal(derived.strength.recovery.source, "Apple Health and Oura");
   const via = deriveToday({
     profile: { pulled_at: TODAY, strength: { sessions: [{ date: "2026-03-02", title: "Gym", source: "hevy", exercises: [{ name: "Bench press", sets: [[5, 80]] }] }] } },
     activities: [],
-    daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420, sleep_source: "Oura via Apple Health" }],
+    daily: [{ date: "2026-03-02", readiness: 77, readiness_source: "Oura", sleep_min: 420, sleep_source: "Oura via Apple Health" }],
   });
   assert.equal(via.strength.recovery.source, "Oura");
 });
 
 test("athletedata recovery label does not credit readiness to Oura", () => {
   const derived = deriveToday({
-    profile: { pulled_at: TODAY, strength: { source: "athletedata", sessions: [{ date: "2026-03-02", title: "Gym", exercises: [{ name: "Bench Press", sets: [[5, 80]] }] }] } },
+    profile: { pulled_at: TODAY, strength: { source: "athletedata", sessions: [{ date: "2026-03-02", title: "Gym", source: "hevy", exercises: [{ name: "Bench Press", sets: [[5, 80]] }] }] } },
     activities: [],
     daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420 }],
   });
@@ -552,34 +552,86 @@ test("athletedata recovery label does not credit readiness to Oura", () => {
   assert.doesNotMatch(derived.strength.recovery.source, /Oura/);
 });
 
-test("email and password are read from one stream", async () => {
+test("importer daily rows name Oura as the readiness source", (t) => {
+  const home = temp(t);
+  Store.apply(home, [{ kind: "oura_score_readiness", key: "r1", value: { day: "2026-03-02", v: 77 } }]);
+  const day = Dashboard.files(home, TODAY).daily.find((d) => d.date === "2026-03-02");
+  assert.equal(day.readiness, 77);
+  assert.equal(day.readiness_source, "Oura");
+  assert.ok(Dashboard.DAILY.includes("readiness_source"));
+});
+
+test("email and password stay hidden on a TTY-like input", async () => {
   const input = new PassThrough(), output = new PassThrough();
-  const pending = LiftbookSession.askLines([
-    { text: "Liftbook email: " },
-    { text: "Liftbook password (not shown): ", hidden: true },
-  ], input, output);
-  input.end("brady@example.com\nsecret-password\n");
-  assert.deepEqual(await pending, ["brady@example.com", "secret-password"]);
+  input.isTTY = true;
   let echoed = "";
   output.on("data", (d) => { echoed += d; });
-  await new Promise((r) => setImmediate(r));
+  const pending = LiftbookSession.askLines([
+    { text: "Liftbook email (not shown): " },
+    { text: "Liftbook password (not shown): ", hidden: true },
+  ], input, output);
+  input.write("brady@example.com\n");
+  input.write("secret-password\n");
+  input.end();
+  assert.deepEqual(await pending, ["brady@example.com", "secret-password"]);
+  assert.match(echoed, /Liftbook email \(not shown\)/);
   assert.doesNotMatch(echoed, /secret-password|brady@example.com/);
 });
 
-test("an empty lock older than 10 seconds is taken over, and a live lock is kept", async (t) => {
-  const home = temp(t);
-  const lock = LiftbookSession.lockPath(home);
-  fs.writeFileSync(lock, "", { mode: 0o600 });
-  const old = new Date(Date.now() - 11_000);
-  fs.utimesSync(lock, old, old);
-  const ran = await LiftbookSession.withLock(home, async () => "ok");
-  assert.equal(ran, "ok");
-  assert.equal(fs.existsSync(lock), false);
-  fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, token: "held", at: Date.now() }) + "\n", { mode: 0o600 });
-  const started = Date.now();
+test("a dead lock holder releases the SQLite lock", async (t) => {
+  const home = temp(t), marker = path.join(home, "held");
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { LiftbookSession } from ${JSON.stringify(pathToFileURL(path.join(dir, "../lib/liftbook-session.mjs")).href)};
+    await LiftbookSession.withLock(${JSON.stringify(home)}, async () => {
+      fs.writeFileSync(${JSON.stringify(marker)}, "held");
+      await new Promise(() => setInterval(() => {}, 1000));
+    });
+  `], { stdio: "ignore" });
+  t.after(() => { try { child.kill("SIGKILL"); } catch {} });
+  for (let i = 0; i < 50 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(fs.readFileSync(marker, "utf8"), "held");
   await assert.rejects(LiftbookSession.withLock(home, async () => "nope", { waitMs: 250 }), /still running/);
-  assert.ok(Date.now() - started >= 200);
-  assert.equal(JSON.parse(fs.readFileSync(lock, "utf8")).token, "held");
+  child.kill("SIGKILL");
+  if (child.exitCode == null && child.signalCode == null) await new Promise((r) => child.on("close", r));
+  assert.equal(await LiftbookSession.withLock(home, async () => "ok", { waitMs: 1000 }), "ok");
+});
+
+test("two competing waiters take the SQLite lock one after the other", async (t) => {
+  const home = temp(t), marker = path.join(home, "held");
+  const holder = spawn(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { LiftbookSession } from ${JSON.stringify(pathToFileURL(path.join(dir, "../lib/liftbook-session.mjs")).href)};
+    await LiftbookSession.withLock(${JSON.stringify(home)}, async () => {
+      fs.writeFileSync(${JSON.stringify(marker)}, "held");
+      await new Promise((r) => setTimeout(r, 400));
+    });
+  `], { stdio: "ignore" });
+  t.after(() => { try { holder.kill("SIGKILL"); } catch {} });
+  for (let i = 0; i < 50 && !fs.existsSync(marker); i++) await new Promise((r) => setTimeout(r, 20));
+  const waiter = (name) => spawn(process.execPath, ["--input-type=module", "-e", `
+    import fs from "node:fs";
+    import { LiftbookSession } from ${JSON.stringify(pathToFileURL(path.join(dir, "../lib/liftbook-session.mjs")).href)};
+    await LiftbookSession.withLock(${JSON.stringify(home)}, async () => {
+      const start = Date.now();
+      await new Promise((r) => setTimeout(r, 80));
+      fs.writeFileSync(${JSON.stringify(path.join(home, name))}, start + " " + Date.now());
+    }, { waitMs: 3000 });
+  `], { stdio: "ignore" });
+  const a = waiter("a"), b = waiter("b");
+  const closed = (child) => child.exitCode != null ? Promise.resolve(child.exitCode) : new Promise((r) => child.on("close", r));
+  assert.equal(await closed(a), 0);
+  assert.equal(await closed(b), 0);
+  assert.equal(await closed(holder), 0);
+  const [as, ae] = fs.readFileSync(path.join(home, "a"), "utf8").split(" ").map(Number);
+  const [bs, be] = fs.readFileSync(path.join(home, "b"), "utf8").split(" ").map(Number);
+  assert.ok(ae <= bs || be <= as);
+});
+
+test("an unreadable lock file is named in the error", async (t) => {
+  const home = temp(t);
+  fs.mkdirSync(LiftbookSession.lockPath(home));
+  await assert.rejects(LiftbookSession.withLock(home, async () => "nope"), /strength-lock\.db/);
 });
 
 
