@@ -61,8 +61,7 @@ export class StrengthDedupe {
 
   static endOf(w) {
     if (w?.end != null && w.end !== w.start) return w.end;
-    if (w?.open) return (w.start ?? 0) + StrengthDedupe.OPEN_MS;
-    return w?.end ?? w?.start;
+    return (w?.start ?? 0) + StrengthDedupe.OPEN_MS;
   }
 
   static timesOverlap(a, b) {
@@ -84,13 +83,19 @@ export class StrengthDedupe {
   static workouts(list) {
     const liftbook = [], hevy = [], other = [];
     for (const w of list || []) (w.source === "liftbook" ? liftbook : w.source === "hevy" ? hevy : other).push({ ...w, exercises: [...(w.exercises || [])], own: undefined });
-    for (const w of liftbook) w.own = StrengthDedupe.namesOf(w);
     const kept = liftbook;
     for (const w of hevy) {
-      const hits = kept.filter((k) => k.source === "liftbook" && StrengthDedupe.timesOverlap(k, w));
+      const hits = kept.filter((k) => k.source === "liftbook" && StrengthDedupe.timesOverlap(k, w))
+        .sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || String(a.title || "").localeCompare(String(b.title || "")));
       if (!hits.length) { kept.push(w); continue; }
-      const union = new Set(hits.flatMap((k) => [...k.own]));
-      const extra = (w.exercises || []).filter((e) => !union.has(ExerciseMap.canonical(e.name)));
+      const present = new Set(hits.flatMap((k) => [...StrengthDedupe.namesOf(k)]));
+      const extra = [];
+      for (const e of w.exercises || []) {
+        const name = ExerciseMap.canonical(e.name);
+        if (!name || present.has(name)) continue;
+        extra.push(e);
+        present.add(name);
+      }
       if (extra.length) hits[0].exercises.push(...extra);
     }
     for (const w of kept) delete w.own;

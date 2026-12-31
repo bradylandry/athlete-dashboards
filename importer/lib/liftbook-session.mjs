@@ -32,7 +32,8 @@ export class LiftbookSession {
   }
 
   static busy(error) {
-    return /busy|locked/i.test(String(error?.message || error || ""));
+    const code = error?.errcode ?? error?.code;
+    return code === 5 || code === 6 || code === "SQLITE_BUSY" || code === "SQLITE_LOCKED";
   }
 
   static openLock(file) {
@@ -57,7 +58,7 @@ export class LiftbookSession {
           db.exec("BEGIN EXCLUSIVE");
           break;
         } catch (e) {
-          if (!LiftbookSession.busy(e)) throw new UserError(`Could not open ${path.basename(file)}.`);
+          if (!LiftbookSession.busy(e)) throw new UserError(`Strength lock failed: ${e.message || "BEGIN EXCLUSIVE failed"}.`);
           if (Date.now() - started > waitMs) throw new UserError("Another strength sync is still running.");
           await new Promise((r) => setTimeout(r, 100));
         }

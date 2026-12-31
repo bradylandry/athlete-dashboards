@@ -151,6 +151,32 @@ test("overlapping times merge; Liftbook wins per exercise; Hevy-only lifts stay;
   ]);
   assert.equal(nested.length, 1);
   assert.deepEqual(nested[0].exercises.map((e) => e.name).sort(), ["Barbell curl", "Bench press", "Face pull"]);
+  const shared = StrengthDedupe.workouts([
+    { source: "liftbook", date: "2026-03-02", title: "LB", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T19:00:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] },
+    { source: "hevy", date: "2026-03-02", title: "Hevy A", start: at("2026-03-02T17:10:00Z"), end: at("2026-03-02T17:40:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }, { name: "Barbell curl", sets: [{ kg: 30, reps: 10 }] }] },
+    { source: "hevy", date: "2026-03-02", title: "Hevy B", start: at("2026-03-02T18:00:00Z"), end: at("2026-03-02T18:30:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }, { name: "Barbell curl", sets: [{ kg: 30, reps: 10 }] }] },
+  ]);
+  assert.equal(shared.length, 1);
+  assert.equal(shared[0].exercises.filter((e) => e.name === "Barbell curl").length, 1);
+  const laterFirst = StrengthDedupe.workouts([
+    { source: "liftbook", date: "2026-03-02", title: "LB later", start: at("2026-03-02T17:40:00Z"), end: at("2026-03-02T18:20:00Z"), exercises: [{ name: "Squat", sets: [{ kg: 100, reps: 5 }] }] },
+    { source: "liftbook", date: "2026-03-02", title: "LB earlier", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T17:50:00Z"), exercises: [{ name: "Bench press", sets: [{ kg: 80, reps: 5 }] }] },
+    { source: "hevy", date: "2026-03-02", title: "Hevy both", start: at("2026-03-02T17:05:00Z"), end: at("2026-03-02T18:15:00Z"), exercises: [{ name: "Deadlift", sets: [{ kg: 140, reps: 3 }] }] },
+  ]);
+  assert.equal(laterFirst.find((w) => w.title === "LB earlier").exercises.some((e) => e.name === "Deadlift"), true);
+  assert.equal(laterFirst.find((w) => w.title === "LB later").exercises.some((e) => e.name === "Deadlift"), false);
+});
+
+test("a Hevy workout with a missing or zero-length end merges with a Liftbook session at the same start", () => {
+  const missing = HevyImport.workout({ id: "no-end", title: "Open", start_time: "2026-03-02T17:00:00Z", exercises: [{ title: "Bench Press (Barbell)", sets: [{ type: "normal", weight_kg: 80, reps: 5 }] }] });
+  const zero = HevyImport.workout({ id: "zero-end", title: "Zero", start_time: "2026-03-02T17:00:00Z", end_time: "2026-03-02T17:00:00Z", exercises: [{ title: "Overhead Press (Barbell)", sets: [{ type: "normal", weight_kg: 50, reps: 5 }] }] });
+  assert.equal(missing.open, true);
+  assert.equal(missing.end - missing.start, 3 * 60 * 60 * 1000);
+  assert.equal(zero.open, true);
+  const liftbook = { source: "liftbook", date: "2026-03-02", title: "LB", start: at("2026-03-02T17:00:00Z"), end: at("2026-03-02T18:00:00Z"), exercises: [{ name: "Squat", sets: [{ kg: 100, reps: 5 }] }] };
+  assert.equal(StrengthDedupe.workouts([missing, liftbook]).length, 1);
+  assert.equal(StrengthDedupe.workouts([zero, liftbook]).length, 1);
+  assert.equal(StrengthDedupe.workouts([{ ...missing, end: missing.start, open: false }, liftbook]).length, 1);
 });
 
 test("Hevy pages workouts, accepts an empty account, retries 429, and stores rpe separately", async () => {
@@ -540,6 +566,16 @@ test("recovery label names sleep and readiness sources", () => {
     daily: [{ date: "2026-03-02", readiness: 77, readiness_source: "Oura", sleep_min: 420, sleep_source: "Oura via Apple Health" }],
   });
   assert.equal(via.strength.recovery.source, "Oura");
+  const old = deriveToday({
+    profile: { pulled_at: TODAY, strength: { sessions: [{ date: "2026-03-02", title: "Gym", source: "hevy", exercises: [{ name: "Bench press", sets: [[5, 80]] }] }] } },
+    activities: [],
+    daily: [
+      { date: "2025-12-01", readiness: 70, readiness_source: "Garmin", sleep_min: 400, sleep_source: "Garmin" },
+      { date: "2026-03-02", readiness: 77, readiness_source: "Oura", sleep_min: 420, sleep_source: "Apple Health" },
+    ],
+  });
+  assert.equal(old.strength.recovery.source, "Apple Health and Oura");
+  assert.doesNotMatch(old.strength.recovery.source, /Garmin/);
 });
 
 test("athletedata recovery label does not credit readiness to Oura", () => {
@@ -626,6 +662,12 @@ test("two competing waiters take the SQLite lock one after the other", async (t)
   const [as, ae] = fs.readFileSync(path.join(home, "a"), "utf8").split(" ").map(Number);
   const [bs, be] = fs.readFileSync(path.join(home, "b"), "utf8").split(" ").map(Number);
   assert.ok(ae <= bs || be <= as);
+});
+
+test("SQLite busy is detected by error code, not message text", () => {
+  assert.equal(LiftbookSession.busy({ errcode: 5, message: "database is locked" }), true);
+  assert.equal(LiftbookSession.busy({ errcode: 6, message: "database table is locked" }), true);
+  assert.equal(LiftbookSession.busy({ errcode: 1, message: "database is locked" }), false);
 });
 
 test("an unreadable lock file is named in the error", async (t) => {

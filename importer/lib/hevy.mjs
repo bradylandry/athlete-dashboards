@@ -50,8 +50,10 @@ export class HevyImport {
   }
 
   static workout(doc) {
-    const start = Time.parse(doc?.start_time), end = Time.parse(doc?.end_time) || start;
+    const start = Time.parse(doc?.start_time), parsedEnd = Time.parse(doc?.end_time);
     if (!doc?.id || !start) throw new UserError("A Hevy workout is missing an id or start time.");
+    const open = !parsedEnd || parsedEnd.ms === start.ms;
+    const end = open ? { ms: start.ms + 3 * 60 * 60 * 1000 } : parsedEnd;
     const exercises = [];
     for (const ex of doc.exercises || []) {
       const raw = ex.title || ex.name;
@@ -61,7 +63,7 @@ export class HevyImport {
       exercises.push({ name: ExerciseMap.canonical(raw), raw, sets });
     }
     if (!exercises.length) return null;
-    return { source: "hevy", id: String(doc.id), date: Time.chicagoDate(start.ms), start: start.ms, end: end.ms, title: String(doc.title || "Strength").slice(0, 80), exercises };
+    return { source: "hevy", id: String(doc.id), date: Time.chicagoDate(start.ms), start: start.ms, end: end.ms, open, title: String(doc.title || "Strength").slice(0, 80), exercises };
   }
 
   static workouts(list) {
