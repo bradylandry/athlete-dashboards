@@ -1,0 +1,17 @@
+{
+  "_note": "SYNTHETIC TEST DATA. Invented values. Not from any real person.",
+  "data": {
+    "metrics": [
+      { "name": "step_count", "units": "count", "data": [ { "qty": 1300, "date": "2026-03-01 00:00:00 +0100", "source": "Synthetic Apple Watch|Synthetic iPhone" }, { "qty": 0, "date": "2026-03-02 00:00:00 +0100", "source": "Synthetic iPhone" } ] },
+      { "name": "sleep_analysis", "units": "hr", "data": [
+        { "startDate": "2026-02-28 23:00:00 +0100", "endDate": "2026-03-01 01:00:00 +0100", "date": "2026-02-28 23:00:00 +0100", "qty": 2, "value": "Core", "source": "Synthetic Apple Watch" },
+        { "startDate": "2026-03-01 01:00:00 +0100", "endDate": "2026-03-01 02:00:00 +0100", "date": "2026-03-01 01:00:00 +0100", "qty": 1, "value": "Deep", "source": "Synthetic Apple Watch" } ] },
+      { "name": "resting_heart_rate", "units": "count/min", "data": [ { "qty": 55, "date": "2026-03-01 00:00:00 +0100", "source": "Synthetic Apple Watch" } ] }
+    ],
+    "workouts": [
+      { "id": "00000000-0000-0000-0000-000000000001", "name": "Outdoor Run", "start": "2026-03-01 07:30:00 +0100", "end": "2026-03-01 08:00:00 +0100", "duration": 1800,
+        "source": { "name": "Synthetic Apple Watch", "identifier": "synthetic" }, "distance": { "qty": 5.2, "units": "km" }, "avgHeartRate": { "qty": 150, "units": "count/min" },
+        "route": [ { "latitude": 1.2345, "longitude": 6.789, "timestamp": "2026-03-01 07:30:00 +0100" } ] }
+    ]
+  }
+}
