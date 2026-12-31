@@ -47,6 +47,29 @@ export class Store {
     } finally { db.close(); }
     return records.length;
   }
+  /**
+   * Replace every strength_workout for one source in a single transaction.
+   * An empty replacement is refused when that source already has rows, unless allowEmpty is set.
+   */
+  static replaceStrengthSource(home, source, records, { allowEmpty = false } = {}) {
+    const db = Store.#open(home);
+    try {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const existing = [...db.prepare("SELECT key, value FROM items WHERE kind = ?").iterate("strength_workout")]
+          .filter((r) => JSON.parse(r.value).source === source);
+        if (!records.length && existing.length && !allowEmpty) {
+          throw Object.assign(new Error(`${source}: the fetch returned no workouts, so the stored sessions were kept. Pass --allow-empty-strength to clear them.`), { code: "EMPTY_STRENGTH" });
+        }
+        const del = db.prepare("DELETE FROM items WHERE kind = ? AND key = ?");
+        for (const row of existing) del.run("strength_workout", row.key);
+        const put = db.prepare("INSERT INTO items VALUES (?, ?, ?) ON CONFLICT (kind, key) DO UPDATE SET value = excluded.value");
+        for (const { kind, key, value } of records) put.run(kind, key, JSON.stringify(value));
+        db.exec("COMMIT");
+      } catch (e) { db.exec("ROLLBACK"); throw e; }
+    } finally { db.close(); }
+    return records.length;
+  }
   /** Everything, as {kind: [values]}, read in one consistent statement. */
   static read(home) {
     const db = Store.#open(home);

@@ -53,18 +53,26 @@ If Oura ever says to reconnect, run `oura-connect` again.
 These stay on the Mac. Keys are read from the environment and never written to the repository or the logs.
 
 ```
+# either export these in the shell, or put them in the private file below
 export HEVY_API_KEY=...                              # Hevy Pro, Settings → Developer
 export LIFTBOOK_SUPABASE_URL=https://<project>.supabase.co
-export LIFTBOOK_SUPABASE_READONLY_KEY=...            # a key that can SELECT workouts, exercises and sets
-# optional, when the key can see more than one account:
+export LIFTBOOK_SUPABASE_ANON_KEY=...                # Project Settings → API → anon / publishable key
+export LIFTBOOK_SUPABASE_READONLY_KEY=...            # a user access token (role authenticated), not service_role
+# optional, when the token can see more than one account:
 export LIFTBOOK_USER_ID=...
 node importer/cli.mjs strength-sync
 node importer/cli.mjs build
 ```
 
-If a variable is missing, that source is skipped and the rest of the importer still runs. Liftbook is read with GET only. History from 2023 is kept. The same session in both apps (same day and at least one shared exercise) is counted once; Liftbook wins.
+launchd does not inherit your shell. Put the same lines in
+`~/Library/Application Support/athlete-dashboards/strength.env` and `chmod 600` that file.
+The importer refuses to read it if group or others can read it. The keys never go in the launchd plist. Running `schedule` again leaves `strength.env` as it was.
 
-launchd does not inherit your shell. Put the same variables in the daily job's environment if you want the morning run to refresh strength data. Do not commit them.
+A read-only Liftbook token is a Supabase Auth access token for your own account (`authenticated`). Sign in to Liftbook, then copy the session access token. Send the anon/publishable key as `apikey` and that token as `Authorization: Bearer`. A `service_role` key is refused.
+
+If a variable is missing, that source is skipped and the rest of the importer still runs. Liftbook is read with GET only. History from 2023 is kept. Session dates are America/Chicago. Two sessions are the same only when their times overlap; Liftbook wins per exercise and Hevy-only lifts are kept. Non-overlapping sessions on the same day both count.
+
+A complete successful fetch replaces that source's stored sessions. A failed fetch changes nothing. If the store already has sessions and the fetch returns none, they are kept unless you pass `--allow-empty-strength`.
 
 ## 4. Automatic updates from the iPhone
 
@@ -131,12 +139,14 @@ To turn one off: `launchctl bootout gui/$(id -u)/com.athlete-dashboards.daily`, 
 - **HRV and resting heart rate:** if Oura has any, only Oura is used, because Apple measures them differently. Resting heart rate from Oura is the night's lowest heart rate.
 - **A day with both samples and a daily value** (HRV, resting heart rate, weight): the samples from the full export are used, unless Health Auto Export sent the daily value after that export was made.
 - **Missing values** stay empty. No goals, races or checklist are added.
-- **Strength:** Hevy and Liftbook sessions on the same day that share a mapped exercise count once. Liftbook is kept.
+- **Strength:** Hevy and Liftbook sessions whose times overlap count as one. Liftbook wins per exercise; lifts only Hevy has are kept. Session dates are America/Chicago. Liftbook unilateral work counts the logged side twice, matching Liftbook volume.
+- **Estimated 1RM:** Epley, `weight × (1 + reps/30)`. A 1-rep set is the weight. Sets over 12 reps are left out.
 
 ## Limits
 
 - The template's captions and footer still say "athletedata", although the numbers come from this importer. The design was deliberately not changed.
 - A workout or sample you delete in Apple Health or Oura stays in the importer. To start over, delete `health.db` (only that file; it keeps your Oura sign-in), import again and run `oura-sync`.
+- A Hevy or Liftbook workout you delete is removed on the next complete successful `strength-sync` for that source. An empty fetch does not wipe stored sessions unless you pass `--allow-empty-strength`.
 - Strength sets come from Hevy and Liftbook. There is still no training load, fitness/fatigue, nutrition, splits, route map or Apple Health workout titles.
 - Liftbook stores pounds; the importer converts them to kilograms. Hevy already sends kilograms.
 - Estimated 1RM uses Epley: weight × (1 + reps/30). A 1-rep set is the weight. Sets over 12 reps are left out.

@@ -12,7 +12,7 @@ const HELP = `node importer/cli.mjs <command>
   oura-setup                save your Oura application's client ID and secret
   oura-connect              sign in to Oura
   oura-sync [--full]        pull new Oura data
-  strength-sync             pull Hevy and Liftbook workouts
+  strength-sync [--allow-empty-strength]  pull Hevy and Liftbook workouts
   import <file>             export.zip, export.xml or a Health Auto Export .json
   receive [--host IP]       accept Health Auto Export uploads (default 127.0.0.1:8787)
   build [today|year|wrapped]
@@ -39,7 +39,7 @@ class Cli {
   }
 
   static async run(argv) {
-    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { home: { type: "string" }, host: { type: "string" }, port: { type: "string" }, hour: { type: "string" }, full: { type: "boolean" } } });
+    const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { home: { type: "string" }, host: { type: "string" }, port: { type: "string" }, hour: { type: "string" }, full: { type: "boolean" }, "allow-empty-strength": { type: "boolean" } } });
     const [command, arg] = positionals;
     if (!command || command === "help") return console.log(HELP);
     const { Files, UserError } = await import("./lib/common.mjs");
@@ -49,6 +49,8 @@ class Cli {
     const { Dashboard } = await import("./lib/dashboard.mjs");
     const { StrengthImport } = await import("./lib/strength-import.mjs");
     const home = Files.home(values.home);
+    const { StrengthSecrets } = await import("./lib/secrets.mjs");
+    StrengthSecrets.load(home);
     const port = Number(values.port ?? Receiver.PORT), host = values.host ?? "127.0.0.1";
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError("--port must be a number from 1 to 65535.");
 
@@ -76,7 +78,7 @@ class Cli {
       }
       case "oura-sync": await sync(); break;
       case "strength-sync": {
-        const result = await StrengthImport.sync(home);
+        const result = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
         if (result.failed.length) { console.error("What failed keeps the data imported earlier."); process.exitCode = 1; }
         break;
       }
@@ -98,7 +100,7 @@ class Cli {
       }
       case "daily": {
         if ((await OuraAuth.status(home)).configured) await sync();
-        const strength = await StrengthImport.sync(home);
+        const strength = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
         if (strength.failed.length) process.exitCode = 1;
         console.log(`Page: ${Dashboard.build(home, "today")}`);
         break;
@@ -120,7 +122,7 @@ class Cli {
         console.log(`Oura: ${o.connected ? "connected" : o.configured ? "set up, not connected" : "not set up"}`);
         const hevy = (data.strength_workout || []).filter((w) => w.source === "hevy").length, liftbook = (data.strength_workout || []).filter((w) => w.source === "liftbook").length;
         console.log(`Hevy: ${process.env.HEVY_API_KEY ? `${hevy} workouts` : "HEVY_API_KEY is not set"}`);
-        console.log(`Liftbook: ${process.env.LIFTBOOK_SUPABASE_URL && process.env.LIFTBOOK_SUPABASE_READONLY_KEY ? `${liftbook} workouts` : "LIFTBOOK_SUPABASE_URL or LIFTBOOK_SUPABASE_READONLY_KEY is not set"}`);
+        console.log(`Liftbook: ${process.env.LIFTBOOK_SUPABASE_URL && process.env.LIFTBOOK_SUPABASE_ANON_KEY && process.env.LIFTBOOK_SUPABASE_READONLY_KEY ? `${liftbook} workouts` : "LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or LIFTBOOK_SUPABASE_READONLY_KEY is not set"}`);
         break;
       }
       default: throw new UserError(`Unknown command "${command}".\n\n${HELP}`);

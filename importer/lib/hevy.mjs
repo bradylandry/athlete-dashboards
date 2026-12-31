@@ -20,7 +20,8 @@ export class HevyClient {
       } catch { throw new UserError("Hevy: the connection failed."); }
       if (res.status === 429 && retries++ < 3) { await sleep(Math.min(300, Number(res.headers?.get("retry-after")) || 60) * 1000); continue; }
       if (!res.ok) throw new UserError(`Hevy answered HTTP ${res.status}.`);
-      if (!Array.isArray(body?.workouts) || !(body.page_count >= 1)) throw new UserError("Hevy sent an unexpected workout list.");
+      if (!Array.isArray(body?.workouts) || body.page_count == null || body.page_count < 0) throw new UserError("Hevy sent an unexpected workout list.");
+      if (body.page_count === 0) return out;
       out.push(...body.workouts);
       pages = body.page_count;
       page++;
@@ -41,20 +42,23 @@ export class HevyImport {
     const reps = Units.num(s?.reps), kg = HevyImport.kg(s?.weight_kg);
     if (reps == null || reps <= 0) return null;
     const warmup = String(s?.type || "").toLowerCase() === "warmup";
-    return { kg, reps, warmup, ...(s?.rir != null && Units.num(s.rir) != null ? { rir: Units.num(s.rir) } : {}) };
+    const rpe = Units.num(s?.rpe);
+    return { kg, reps, warmup, ...(s?.rir != null && Units.num(s.rir) != null ? { rir: Units.num(s.rir) } : {}), ...(rpe != null ? { rpe } : {}) };
   }
 
   static workout(doc) {
-    const start = Time.parse(doc?.start_time);
+    const start = Time.parse(doc?.start_time), end = Time.parse(doc?.end_time) || start;
     if (!doc?.id || !start) throw new UserError("A Hevy workout is missing an id or start time.");
     const exercises = [];
     for (const ex of doc.exercises || []) {
+      const raw = ex.title || ex.name;
+      if (!ExerciseMap.normalize(raw)) continue;
       const sets = (ex.sets || []).map(HevyImport.set).filter(Boolean);
       if (!sets.length) continue;
-      exercises.push({ name: ExerciseMap.canonical(ex.title || ex.name), sets });
+      exercises.push({ name: ExerciseMap.canonical(raw), raw, sets });
     }
     if (!exercises.length) return null;
-    return { source: "hevy", id: String(doc.id), date: start.date, title: String(doc.title || "Strength").slice(0, 80), exercises };
+    return { source: "hevy", id: String(doc.id), date: Time.chicagoDate(start.ms), start: start.ms, end: end.ms, title: String(doc.title || "Strength").slice(0, 80), exercises };
   }
 
   static workouts(list) {
