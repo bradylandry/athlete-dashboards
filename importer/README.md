@@ -57,20 +57,20 @@ These stay on the Mac. Keys are read from the environment and never written to t
 export HEVY_API_KEY=...                              # Hevy Pro, Settings → Developer
 export LIFTBOOK_SUPABASE_URL=https://<project>.supabase.co
 export LIFTBOOK_SUPABASE_ANON_KEY=...                # Project Settings → API → anon / publishable key
-export LIFTBOOK_SUPABASE_READONLY_KEY=...            # a user access token (role authenticated), not service_role
-# optional, when the token can see more than one account:
-export LIFTBOOK_USER_ID=...
+# optional:
+# export LIFTBOOK_USER_ID=...
+node importer/cli.mjs liftbook-connect               # email and password, password not stored
 node importer/cli.mjs strength-sync
 node importer/cli.mjs build
 ```
 
 launchd does not inherit your shell. Put the same lines in
 `~/Library/Application Support/athlete-dashboards/strength.env` and `chmod 600` that file.
-The importer refuses to read it if group or others can read it. The keys never go in the launchd plist. Running `schedule` again leaves `strength.env` as it was.
+The importer refuses to read it if group or others can read it. The keys never go in the launchd plist. Running `schedule` again leaves `strength.env` as it was. `export ` prefixes, quoted values and unquoted inline comments are accepted.
 
-A read-only Liftbook token is a Supabase Auth access token for your own account (`authenticated`). Sign in to Liftbook, then copy the session access token. Send the anon/publishable key as `apikey` and that token as `Authorization: Bearer`. A `service_role` key is refused.
+`liftbook-connect` asks for the Liftbook email and password, exchanges them once, and stores only the refresh token in `liftbook-session` (mode 0600). Each sync refreshes that token, writes the rotated refresh token, then reads workouts. The access token carries your normal Liftbook account permissions under row-level security. The importer only sends GET requests for workout data. It is not a read-only database role. A `service_role` or `sb_secret_` key is refused. If refresh returns 400 or 401, the sync fails with `Liftbook sign-in expired, run liftbook-connect.`
 
-If a variable is missing, that source is skipped and the rest of the importer still runs. Liftbook is read with GET only. History from 2023 is kept. Session dates are America/Chicago. Two sessions are the same only when their times overlap; Liftbook wins per exercise and Hevy-only lifts are kept. Non-overlapping sessions on the same day both count.
+If a variable is missing, that source is skipped and the rest of the importer still runs. A bad `strength.env` makes `daily` skip strength and still build. Liftbook workout reads are GET only. History from 2023 is kept. Session dates are America/Chicago. Two sessions are the same only when their times overlap; Liftbook wins per exercise and Hevy-only lifts are kept. Non-overlapping sessions on the same day both count. A missing Liftbook end time is treated as a session of up to 3 hours.
 
 A complete successful fetch replaces that source's stored sessions. A failed fetch changes nothing. If the store already has sessions and the fetch returns none, they are kept unless you pass `--allow-empty-strength`.
 

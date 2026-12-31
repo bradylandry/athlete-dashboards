@@ -5,6 +5,7 @@ import { Store } from "./store.mjs";
 import { ExerciseMap } from "./exercises.mjs";
 import { HevyClient, HevyImport } from "./hevy.mjs";
 import { LiftbookClient, LiftbookImport } from "./liftbook.mjs";
+import { LiftbookSession } from "./liftbook-session.mjs";
 
 export class StrengthImport {
   static envOf(env = process.env) {
@@ -23,17 +24,26 @@ export class StrengthImport {
     return workouts;
   }
 
-  static noteUnmapped(home, workouts, log) {
-    const counts = ExerciseMap.unmappedCounts(workouts.flatMap((w) => (w.exercises || []).map((e) => e.raw || e.name)));
+  static namesOf(workouts) {
+    return workouts.flatMap((w) => (w.exercises || []).map((e) => e.raw || e.name));
+  }
+
+  static noteUnmapped(home, counts, log) {
     const n = Object.keys(counts).length;
     if (!n) return;
-    const file = path.join(home, "unmapped-exercises.json");
-    Files.writeAtomic(file, JSON.stringify(counts, null, 2) + "\n");
+    Files.writeAtomic(path.join(home, "unmapped-exercises.json"), JSON.stringify(counts, null, 2) + "\n");
     log(`Unmapped exercise names: ${n} distinct (counts only, kept in the private folder).`);
+  }
+
+  static async liftbookToken(home, cfg, fetch) {
+    if (LiftbookSession.read(home)?.refresh) return LiftbookSession.accessToken(home, { url: cfg.liftbookUrl, anonKey: cfg.liftbookAnon, fetch });
+    if (cfg.liftbookToken) return cfg.liftbookToken;
+    return null;
   }
 
   static async sync(home, { env = process.env, fetch = globalThis.fetch, log = console.log, sleep, allowEmpty = false } = {}) {
     const cfg = StrengthImport.envOf(env), skipped = [], failed = [], counts = {};
+    let unmapped = {};
     if (!cfg.hevyKey) {
       skipped.push("hevy");
       log("Hevy skipped: HEVY_API_KEY is not set.");
@@ -43,7 +53,7 @@ export class StrengthImport {
         const workouts = docs.length ? StrengthImport.usable(docs, HevyImport.workouts) : [];
         const records = workouts.map((w) => ({ kind: "strength_workout", key: `hevy|${w.id}`, mode: "replace", value: w }));
         Store.replaceStrengthSource(home, "hevy", records, { allowEmpty });
-        StrengthImport.noteUnmapped(home, workouts, log);
+        unmapped = ExerciseMap.mergeCounts(unmapped, ExerciseMap.unmappedCounts(StrengthImport.namesOf(workouts)));
         counts.hevy = records.length;
         log(`Hevy workouts: ${records.length}`);
       } catch (e) {
@@ -52,24 +62,27 @@ export class StrengthImport {
         log(`FAILED ${failed.at(-1)}`);
       }
     }
-    if (!cfg.liftbookUrl || !cfg.liftbookAnon || !cfg.liftbookToken) {
+    const haveLiftbook = cfg.liftbookUrl && cfg.liftbookAnon && (cfg.liftbookToken || LiftbookSession.read(home)?.refresh);
+    if (!haveLiftbook) {
       skipped.push("liftbook");
-      log("Liftbook skipped: LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or LIFTBOOK_SUPABASE_READONLY_KEY is not set.");
+      log("Liftbook skipped: LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or a Liftbook sign-in is not set.");
     } else {
       try {
-        const docs = await LiftbookClient.all({ fetch, url: cfg.liftbookUrl, anonKey: cfg.liftbookAnon, accessToken: cfg.liftbookToken, userId: cfg.liftbookUser || undefined });
+        const access = await StrengthImport.liftbookToken(home, cfg, fetch);
+        const docs = await LiftbookClient.all({ fetch, url: cfg.liftbookUrl, anonKey: cfg.liftbookAnon, accessToken: access, userId: cfg.liftbookUser || undefined });
         const workouts = docs.length ? StrengthImport.usable(docs, LiftbookImport.workouts) : [];
         const records = workouts.map((w) => ({ kind: "strength_workout", key: `liftbook|${w.id}`, mode: "replace", value: w }));
         Store.replaceStrengthSource(home, "liftbook", records, { allowEmpty });
-        StrengthImport.noteUnmapped(home, workouts, log);
+        unmapped = ExerciseMap.mergeCounts(unmapped, ExerciseMap.unmappedCounts(StrengthImport.namesOf(workouts)));
         counts.liftbook = records.length;
         log(`Liftbook workouts: ${records.length}`);
       } catch (e) {
         if (e.code !== "EMPTY_STRENGTH" && !(e instanceof UserError)) throw e;
-        failed.push(String(e.message).startsWith("Liftbook") || String(e.message).startsWith("liftbook") ? e.message : `Liftbook: ${e.message}`);
+        failed.push(String(e.message).includes("Liftbook") || String(e.message).startsWith("liftbook") ? e.message : `Liftbook: ${e.message}`);
         log(`FAILED ${failed.at(-1)}`);
       }
     }
+    StrengthImport.noteUnmapped(home, unmapped, log);
     return { counts, skipped, failed };
   }
 }

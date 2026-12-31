@@ -4,14 +4,25 @@ import { Time, Units, UserError } from "./common.mjs";
 import { ExerciseMap } from "./exercises.mjs";
 
 export class LiftbookAuth {
-  static jwtRole(token) {
+  static claims(token) {
     const parts = String(token || "").split(".");
     if (parts.length !== 3) return null;
-    try { return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")).role || null; } catch { return null; }
+    try { return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")); } catch { return null; }
   }
 
-  static refuseServiceRole(...tokens) {
-    for (const token of tokens) if (LiftbookAuth.jwtRole(token) === "service_role") throw new UserError("Liftbook: a service_role key is not allowed. Use the anon/publishable key and a read-only user access token.");
+  static jwtRole(token) { return LiftbookAuth.claims(token)?.role || null; }
+  static jwtSub(token) { return LiftbookAuth.claims(token)?.sub || null; }
+
+  static refuseSecret(token) {
+    const value = String(token || "");
+    if (value.startsWith("sb_secret_") || LiftbookAuth.jwtRole(value) === "service_role") {
+      throw new UserError("Liftbook: a service_role or sb_secret_ key is not allowed.");
+    }
+  }
+
+  static requireAuthenticated(token) {
+    LiftbookAuth.refuseSecret(token);
+    if (LiftbookAuth.jwtRole(token) !== "authenticated") throw new UserError("Liftbook: the access token must have role authenticated.");
   }
 }
 
@@ -31,8 +42,12 @@ export class LiftbookClient {
 
   /** Every live workout since 2023. GET only; a write is never sent. */
   static async all({ fetch = globalThis.fetch, url, anonKey, accessToken, userId, since = "2023-01-01" } = {}) {
-    if (!url || !anonKey || !accessToken) throw new UserError("Liftbook skipped: LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or LIFTBOOK_SUPABASE_READONLY_KEY is not set.");
-    LiftbookAuth.refuseServiceRole(anonKey, accessToken);
+    if (!url || !anonKey || !accessToken) throw new UserError("Liftbook skipped: LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or a Liftbook sign-in is not set.");
+    LiftbookAuth.refuseSecret(anonKey);
+    LiftbookAuth.requireAuthenticated(accessToken);
+    const sub = LiftbookAuth.jwtSub(accessToken);
+    if (userId && sub && userId !== sub) throw new UserError("Liftbook: LIFTBOOK_USER_ID does not match the signed-in account.");
+    userId = userId || sub || undefined;
     const base = String(url).replace(/\/$/, "");
     if (!/^https:\/\//.test(base)) throw new UserError("Liftbook: LIFTBOOK_SUPABASE_URL must be an https address.");
     const out = [];
@@ -88,18 +103,23 @@ export class LiftbookImport {
     if (!doc?.id || doc.deleted_at) return null;
     const start = LiftbookImport.instant(doc.started_at);
     if (!start) throw new UserError("A Liftbook workout is missing a start time.");
-    const end = LiftbookImport.instant(doc.ended_at) || start;
+    const parsedEnd = LiftbookImport.instant(doc.ended_at);
+    const end = parsedEnd || { ms: start.ms + 3 * 60 * 60 * 1000 };
     const exercises = [];
     const rows = [...(doc.workout_exercises || [])].filter((e) => !e.deleted_at).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     for (const row of rows) {
+      if (row.exercises == null && !row.name) throw new UserError("Liftbook workouts arrived but exercise names were hidden or empty.");
       const raw = row.exercises?.name || row.name;
       if (!ExerciseMap.normalize(raw)) continue;
       const sets = (row.sets || []).map(LiftbookImport.set).filter(Boolean);
       if (!sets.length) continue;
       exercises.push({ name: ExerciseMap.canonical(raw), raw, unilateral: !!row.exercises?.unilateral, sets });
     }
-    if (!exercises.length) return null;
-    return { source: "liftbook", id: String(doc.id), date: Time.chicagoDate(start.ms), start: start.ms, end: end.ms, title: String(doc.title || "Strength").slice(0, 80), exercises };
+    if (!exercises.length) {
+      if (rows.length) throw new UserError("Liftbook workouts arrived but exercise names were hidden or empty.");
+      return null;
+    }
+    return { source: "liftbook", id: String(doc.id), date: Time.chicagoDate(start.ms), start: start.ms, end: end.ms, open: !parsedEnd, title: String(doc.title || "Strength").slice(0, 80), exercises };
   }
 
   static workouts(list) {

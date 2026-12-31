@@ -13,6 +13,7 @@ const HELP = `node importer/cli.mjs <command>
   oura-connect              sign in to Oura
   oura-sync [--full]        pull new Oura data
   strength-sync [--allow-empty-strength]  pull Hevy and Liftbook workouts
+  liftbook-connect          sign in to Liftbook and store a refresh token
   import <file>             export.zip, export.xml or a Health Auto Export .json
   receive [--host IP]       accept Health Auto Export uploads (default 127.0.0.1:8787)
   build [today|year|wrapped]
@@ -49,9 +50,16 @@ class Cli {
     const { Dashboard } = await import("./lib/dashboard.mjs");
     const { StrengthImport } = await import("./lib/strength-import.mjs");
     const home = Files.home(values.home);
-    const { StrengthSecrets } = await import("./lib/secrets.mjs");
-    StrengthSecrets.load(home);
     const port = Number(values.port ?? Receiver.PORT), host = values.host ?? "127.0.0.1";
+    const loadStrength = async ({ skipOnError = false } = {}) => {
+      const { StrengthSecrets } = await import("./lib/secrets.mjs");
+      try { StrengthSecrets.load(home); return true; }
+      catch (e) {
+        if (!skipOnError) throw e;
+        console.error(`Strength skipped: ${e.message}`);
+        return false;
+      }
+    };
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new UserError("--port must be a number from 1 to 65535.");
 
     const sync = async () => {
@@ -78,8 +86,20 @@ class Cli {
       }
       case "oura-sync": await sync(); break;
       case "strength-sync": {
+        await loadStrength();
         const result = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
         if (result.failed.length) { console.error("What failed keeps the data imported earlier."); process.exitCode = 1; }
+        break;
+      }
+      case "liftbook-connect": {
+        await loadStrength();
+        const { LiftbookSession } = await import("./lib/liftbook-session.mjs");
+        process.stdout.write("Liftbook email: ");
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        const email = String((await rl[Symbol.asyncIterator]().next()).value ?? "").trim();
+        rl.close();
+        const password = await LiftbookSession.askHidden("Liftbook password (not shown): ");
+        await LiftbookSession.login(home, { url: process.env.LIFTBOOK_SUPABASE_URL, anonKey: process.env.LIFTBOOK_SUPABASE_ANON_KEY, email, password });
         break;
       }
       case "import": {
@@ -100,8 +120,10 @@ class Cli {
       }
       case "daily": {
         if ((await OuraAuth.status(home)).configured) await sync();
-        const strength = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
-        if (strength.failed.length) process.exitCode = 1;
+        if (await loadStrength({ skipOnError: true })) {
+          const strength = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
+          if (strength.failed.length) process.exitCode = 1;
+        }
         console.log(`Page: ${Dashboard.build(home, "today")}`);
         break;
       }
@@ -114,6 +136,7 @@ class Cli {
         break;
       }
       case "status": {
+        await loadStrength();
         const data = Store.read(home);
         for (const [k, v] of Object.entries(data)) if (!["received", "oura_synced"].includes(k)) console.log(`${k}: ${v.length}`);
         console.log(`Last upload from the iPhone: ${data.received?.[0].at ?? "none"}`);

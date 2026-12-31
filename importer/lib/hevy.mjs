@@ -21,7 +21,10 @@ export class HevyClient {
       if (res.status === 429 && retries++ < 3) { await sleep(Math.min(300, Number(res.headers?.get("retry-after")) || 60) * 1000); continue; }
       if (!res.ok) throw new UserError(`Hevy answered HTTP ${res.status}.`);
       if (!Array.isArray(body?.workouts) || body.page_count == null || body.page_count < 0) throw new UserError("Hevy sent an unexpected workout list.");
-      if (body.page_count === 0) return out;
+      if (body.page_count === 0) {
+        if (page > 1) throw new UserError("Hevy sent an unexpected workout list.");
+        return out;
+      }
       out.push(...body.workouts);
       pages = body.page_count;
       page++;

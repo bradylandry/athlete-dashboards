@@ -64,7 +64,7 @@ Only `pulled_at` is required. Leave out what you do not have.
 | `thresholds` | `{lthr_bpm_run, threshold_pace_sec_per_km}` |
 | `integrations` | list of `{id, name, state, days, first, last, what}` from `get_connection_status` and `get_data_coverage`. `id` such as garmin, strava, apple_health, intervals, wahoo, trainingpeaks |
 | `devices` | list of `{name, what}` |
-| `strength` | `{sessions, next, source}`. Session: `{date, title, exercises: [{name, muscles, unilateral, sets: [[reps, kg]] or [[reps, kg, rir]]}]}`. Next: `{title, when, min, exercises: [[name, prescription]]}`. `source` is the app the sets came from. Liftbook unilateral sets count the logged side twice in tonnage |
+| `strength` | `{sessions, next, source}`. Session: `{date, title, exercises: [{name, muscles, unilateral, sets: [[reps, kg]] or [[reps, kg, rir]]}]}`. Next: `{title, when, min, exercises: [[name, prescription]]}`. Hevy or Liftbook as `source` uses mapped names and the four main lifts. Any other `source`, including athletedata, keeps the stored names and the three most frequent lifts. Liftbook unilateral sets count the logged side twice in tonnage |
 | `nutrition` | `{targets, days, meals_today, sources}`. Targets and days: `kcal, protein, carbs, fat`, days also `date`. Meals also `name`. Sources: `{app: number of logs}` |
 | `featured_workout` | `{date, name, sec}` for the workout in `stream.csv` |
 

@@ -57,32 +57,43 @@ export class StrengthMath {
 }
 
 export class StrengthDedupe {
+  static OPEN_MS = 3 * 60 * 60 * 1000;
+
+  static endOf(w) {
+    if (w?.end != null && w.end !== w.start) return w.end;
+    if (w?.open) return (w.start ?? 0) + StrengthDedupe.OPEN_MS;
+    return w?.end ?? w?.start;
+  }
+
   static timesOverlap(a, b) {
     if (a?.start == null || b?.start == null) return false;
-    const ae = a.end ?? a.start, be = b.end ?? b.start;
+    const ae = StrengthDedupe.endOf(a), be = StrengthDedupe.endOf(b);
     return a.start < be && b.start < ae;
   }
 
-  static mergePair(liftbook, hevy) {
-    const have = new Set((liftbook.exercises || []).map((e) => ExerciseMap.canonical(e.name)));
-    const extra = (hevy.exercises || []).filter((e) => !have.has(ExerciseMap.canonical(e.name)));
-    return { ...liftbook, exercises: [...(liftbook.exercises || []), ...extra] };
+  static namesOf(workout) {
+    return new Set((workout.exercises || []).map((e) => ExerciseMap.canonical(e.name)));
   }
 
   /**
    * Hevy and Liftbook are the same session only when their times overlap.
-   * Liftbook wins per exercise; Hevy-only exercises are kept. Non-overlapping
-   * same-day sessions both count. Two sessions from one app stay two.
+   * Compare each Hevy workout with the union of exercises of every overlapping
+   * Liftbook session, using only Liftbook's own lifts. Liftbook wins per exercise;
+   * Hevy-only lifts are kept once. Non-overlapping same-day sessions both count.
    */
   static workouts(list) {
     const liftbook = [], hevy = [], other = [];
-    for (const w of list || []) (w.source === "liftbook" ? liftbook : w.source === "hevy" ? hevy : other).push({ ...w, exercises: [...(w.exercises || [])] });
+    for (const w of list || []) (w.source === "liftbook" ? liftbook : w.source === "hevy" ? hevy : other).push({ ...w, exercises: [...(w.exercises || [])], own: undefined });
+    for (const w of liftbook) w.own = StrengthDedupe.namesOf(w);
     const kept = liftbook;
     for (const w of hevy) {
-      const i = kept.findIndex((k) => k.source === "liftbook" && StrengthDedupe.timesOverlap(k, w));
-      if (i >= 0) kept[i] = StrengthDedupe.mergePair(kept[i], w);
-      else kept.push(w);
+      const hits = kept.filter((k) => k.source === "liftbook" && StrengthDedupe.timesOverlap(k, w));
+      if (!hits.length) { kept.push(w); continue; }
+      const union = new Set(hits.flatMap((k) => [...k.own]));
+      const extra = (w.exercises || []).filter((e) => !union.has(ExerciseMap.canonical(e.name)));
+      if (extra.length) hits[0].exercises.push(...extra);
     }
+    for (const w of kept) delete w.own;
     for (const w of other) kept.push(w);
     return kept.sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? 0) - (b.start ?? 0) || String(a.title).localeCompare(String(b.title)));
   }

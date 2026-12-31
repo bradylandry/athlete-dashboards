@@ -30,6 +30,9 @@ export class ExerciseMap {
     "standing military press barbell": "Overhead press",
     "strict press": "Overhead press",
     ohp: "Overhead press",
+    "dumbbell press": "Dumbbell press",
+    "dumbbell bench press": "Dumbbell press",
+    "bench press dumbbell": "Dumbbell press",
     "kettlebell swing": "Kettlebell swing",
     "kettlebell swings": "Kettlebell swing",
     "kb swing": "Kettlebell swing",
@@ -41,6 +44,10 @@ export class ExerciseMap {
     "kb clean": "Kettlebell clean",
     "kettlebell snatch": "Kettlebell snatch",
     "kb snatch": "Kettlebell snatch",
+    "kettlebell carry": "Kettlebell carry",
+    "farmer carry": "Kettlebell carry",
+    "farmers carry": "Kettlebell carry",
+    "farmer walk": "Kettlebell carry",
     "romanian deadlift": "Romanian deadlift",
     "romanian deadlift barbell": "Romanian deadlift",
     rdl: "Romanian deadlift",
@@ -48,11 +55,34 @@ export class ExerciseMap {
     "incline barbell bench press": "Incline bench press",
     "incline bench press barbell": "Incline bench press",
     "front squat": "Front squat",
+    "barbell row": "Barbell row",
+    "bent over row": "Barbell row",
+    "bent over row barbell": "Barbell row",
+    "seated cable row": "Seated cable row",
+    "dumbbell row": "Dumbbell row",
+    "single arm dumbbell row": "Dumbbell row",
+    "barbell curl": "Barbell curl",
+    "bicep curl": "Barbell curl",
+    "bicep curl barbell": "Barbell curl",
+    "hammer curl": "Hammer curl",
+    "pull up": "Pull-up",
+    pullup: "Pull-up",
+    "chin up": "Chin-up",
+    chinup: "Chin-up",
+    "lat pulldown": "Lat pulldown",
+    "walking lunge": "Lunge",
+    lunge: "Lunge",
+    "split squat": "Split squat",
+    "bulgarian split squat": "Split squat",
+    dip: "Dip",
+    "chest dip": "Dip",
+    "face pull": "Face pull",
   };
 
   static #MUSCLES = {
     "Bench press": ["chest", "shoulders", "triceps"],
     "Incline bench press": ["chest", "shoulders", "triceps"],
+    "Dumbbell press": ["chest", "shoulders", "triceps"],
     Squat: ["quads", "glutes", "hamstrings"],
     "Front squat": ["quads", "glutes", "abs"],
     Deadlift: ["hamstrings", "glutes", "lowerBack", "traps"],
@@ -61,13 +91,27 @@ export class ExerciseMap {
     "Kettlebell swing": ["glutes", "hamstrings", "lowerBack"],
     "Kettlebell clean": ["glutes", "hamstrings", "shoulders"],
     "Kettlebell snatch": ["shoulders", "glutes", "hamstrings"],
+    "Kettlebell carry": ["traps", "forearms", "abs"],
+    "Barbell row": ["lats", "traps", "biceps"],
+    "Seated cable row": ["lats", "traps", "biceps"],
+    "Dumbbell row": ["lats", "biceps"],
+    "Barbell curl": ["biceps", "forearms"],
+    "Hammer curl": ["biceps", "forearms"],
+    "Pull-up": ["lats", "biceps"],
+    "Chin-up": ["lats", "biceps"],
+    "Lat pulldown": ["lats", "biceps"],
+    Lunge: ["quads", "glutes"],
+    "Split squat": ["quads", "glutes"],
+    Dip: ["chest", "triceps", "shoulders"],
+    "Face pull": ["shoulders", "traps"],
   };
 
-  /** Lowercase, drop equipment parentheses, collapse spaces. */
+  /** Lowercase, drop parenthetical equipment, unify hyphen/space. */
   static normalize(name) {
     return String(name || "")
       .toLowerCase()
-      .replace(/[_/]+/g, " ")
+      .replace(/\([^)]*\)/g, " ")
+      .replace(/[-_/]+/g, " ")
       .replace(/[()[\],.]/g, " ")
       .replace(/\s+/g, " ")
       .trim();
@@ -97,5 +141,11 @@ export class ExerciseMap {
       counts[key] = (counts[key] || 0) + 1;
     }
     return counts;
+  }
+
+  static mergeCounts(...maps) {
+    const out = {};
+    for (const map of maps) for (const [k, n] of Object.entries(map || {})) out[k] = (out[k] || 0) + n;
+    return out;
   }
 }
