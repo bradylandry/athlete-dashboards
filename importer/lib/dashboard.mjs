@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { Files, REPO, Sources, Time, UserError } from "./common.mjs";
 import { Store } from "./store.mjs";
 import { AppleXml, Record } from "./apple.mjs";
+import { StrengthSessions } from "./strength.mjs";
 
 export class Merge {
   /** The build refuses a longer night, which would stop every build. */
@@ -75,6 +76,7 @@ export class Merge {
       } else Object.assign(row, Merge.appleSleep(sleep.get(date) || []));
       row.sleep_score = score.get(date);
       row.readiness = readiness.get(date);
+      if (row.readiness != null) row.readiness_source = "Oura";
       // The newer of the two Apple totals, so a part day does not outlast a later export. Never a sum.
       const apples = [hae.get(date), xml.get(date)].filter(Boolean).sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0));
       row.steps = apples[0]?.v ?? ring.get(date);
@@ -100,7 +102,7 @@ export class Merge {
 
 export class Dashboard {
   static ACTIVITY = ["date", "sport", "name", "minutes", "km", "avg_hr", "max_hr", "elevation_m", "start_time"];
-  static DAILY = ["date", "rhr", "hrv", "sleep_min", "sleep_score", "deep_min", "rem_min", "light_min", "awake_min", "readiness", "steps", "sleep_source", "hrv_source", "rhr_source", "weight_kg"];
+  static DAILY = ["date", "rhr", "hrv", "sleep_min", "sleep_score", "deep_min", "rem_min", "light_min", "awake_min", "readiness", "steps", "sleep_source", "readiness_source", "hrv_source", "rhr_source", "weight_kg"];
   // Goals, races and the checklist are deliberately not here.
   static PREFERENCES = ["name", "show_name", "initials", "accent", "tabs"];
 
@@ -115,7 +117,10 @@ export class Dashboard {
     const daily = Merge.daily(data).filter(current);
     const apple = (data.workout || []).some((w) => w.origin === "apple") || ["sleep", "sample", "daysample", "steps_hae", "steps_xml"].some((k) => data[k]);
     const oura = (data.workout || []).some((w) => w.origin === "oura") || ["oura_sleep", "oura_score_sleep", "oura_score_readiness", "oura_steps"].some((k) => data[k]);
+    const sessions = StrengthSessions.fromStore(data.strength_workout || []).filter((s) => s.date <= today);
+    const strengthSources = [...new Set(sessions.map((s) => s.source).filter(Boolean))];
     const profile = { pulled_at: today, activity_source: apple && oura ? "Apple Health and Oura" : oura ? "Oura" : "Apple Health" };
+    if (sessions.length) profile.strength = { sessions, source: strengthSources.includes("liftbook") && strengthSources.includes("hevy") ? "Liftbook and Hevy" : strengthSources.includes("liftbook") ? "Liftbook" : "Hevy" };
     const prefs = path.join(home, "preferences.json");
     if (fs.existsSync(prefs)) {
       let own;

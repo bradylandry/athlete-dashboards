@@ -52,9 +52,19 @@ export class Files {
   }
   static writeAtomic(file, content) {
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content, { mode: 0o600 });
-    fs.renameSync(tmp, file);
-    fs.chmodSync(file, 0o600);
+    try {
+      const fd = fs.openSync(tmp, "w", 0o600);
+      try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(tmp, file);
+      fs.chmodSync(file, 0o600);
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw new UserError(`Could not save ${path.basename(file)}.`);
+    }
+    try {
+      const dir = fs.openSync(path.dirname(file), "r");
+      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+    } catch {}
   }
 }
 
@@ -72,6 +82,10 @@ export class Time {
     return { ms: utc + ((hour * 60 + +min - offset) * 60 + +sec) * 1000, date, time: `${String(hour).padStart(2, "0")}:${min}`, offset };
   }
   static localDate(ms, offsetMinutes) { return new Date(ms + offsetMinutes * 6e4).toISOString().slice(0, 10); }
+  /** Session calendar day in America/Chicago, from the UTC instant. */
+  static chicagoDate(ms) {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms));
+  }
   /** A night belongs to the day you wake up. Sleep that ends after 18:00 counts for the next day. */
   static sleepDay(end) { return Time.localDate(end.ms + 6 * 36e5, end.offset); }
   static today(now = new Date()) { return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`; }

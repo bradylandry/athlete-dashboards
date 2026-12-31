@@ -24,7 +24,7 @@ All files go in `data/`. CSV files have a header row and use a comma. Put quotes
 
 One row per day. Wrapped reads only `sleep_min`, `rhr`, `hrv` and `weight_kg`, for every day of 2026 you have.
 
-`date,ctl,atl,tsb,load,rhr,hrv,hrv_baseline,rhr_baseline,sleep_min,sleep_score,deep_min,rem_min,light_min,awake_min,sleep_need_min,sleep_debt_min,readiness,verdict,steps,acwr,stress,battery_charged,battery_drained,sleep_source,hrv_source,rhr_source,weight_kg`
+`date,ctl,atl,tsb,load,rhr,hrv,hrv_baseline,rhr_baseline,sleep_min,sleep_score,deep_min,rem_min,light_min,awake_min,sleep_need_min,sleep_debt_min,readiness,verdict,steps,acwr,stress,battery_charged,battery_drained,sleep_source,readiness_source,hrv_source,rhr_source,weight_kg`
 
 | From `get_daily_metrics` | Column |
 |---|---|
@@ -35,6 +35,7 @@ One row per day. Wrapped reads only `sleep_min`, `rhr`, `hrv` and `weight_kg`, f
 | `recoveryScore`, or else `readinessScoreV2`, or else `readinessScore` | `readiness` (use the same one for all days) |
 | `readinessVerdict` | `verdict`: go_hard, steady, easy or rest |
 | `sleepSource`, `hrvSource`, `restingHrSource` | `sleep_source`, `hrv_source`, `rhr_source` |
+| importer Oura readiness | `readiness_source` |
 
 Sleep stages come from the sleep tools, stress and body battery from the wearable's own tools. `weight_kg` (wrapped only) is the body weight in kilograms on the days it was measured, from the app's `..._get_body_composition` tool.
 
@@ -64,7 +65,7 @@ Only `pulled_at` is required. Leave out what you do not have.
 | `thresholds` | `{lthr_bpm_run, threshold_pace_sec_per_km}` |
 | `integrations` | list of `{id, name, state, days, first, last, what}` from `get_connection_status` and `get_data_coverage`. `id` such as garmin, strava, apple_health, intervals, wahoo, trainingpeaks |
 | `devices` | list of `{name, what}` |
-| `strength` | `{sessions, next}`. Session: `{date, title, exercises: [{name, muscles, sets: [[reps, kg]]}]}`. Next: `{title, when, min, exercises: [[name, prescription]]}` |
+| `strength` | `{sessions, next, source}`. Session: `{date, title, exercises: [{name, muscles, unilateral, sets: [[reps, kg]] or [[reps, kg, rir]]}]}`. Next: `{title, when, min, exercises: [[name, prescription]]}`. Sessions whose own `source` is `hevy` or `liftbook` use mapped names and the four main lifts. A profile `source` of Hevy from athletedata, without those session sources, keeps the stored names and the three most frequent lifts. Liftbook unilateral sets count the logged side twice in tonnage |
 | `nutrition` | `{targets, days, meals_today, sources}`. Targets and days: `kcal, protein, carbs, fat`, days also `date`. Meals also `name`. Sources: `{app: number of logs}` |
 | `featured_workout` | `{date, name, sec}` for the workout in `stream.csv` |
 
