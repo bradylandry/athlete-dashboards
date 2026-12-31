@@ -53,7 +53,7 @@ export class HevyImport {
     const start = Time.parse(doc?.start_time), parsedEnd = Time.parse(doc?.end_time);
     if (!doc?.id || !start) throw new UserError("A Hevy workout is missing an id or start time.");
     const open = !parsedEnd || parsedEnd.ms === start.ms;
-    const end = open ? { ms: start.ms + 3 * 60 * 60 * 1000 } : parsedEnd;
+    const end = open ? { ms: start.ms + 60 * 60 * 1000 } : parsedEnd;
     const exercises = [];
     for (const ex of doc.exercises || []) {
       const raw = ex.title || ex.name;

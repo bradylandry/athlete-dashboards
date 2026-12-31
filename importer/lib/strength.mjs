@@ -57,8 +57,7 @@ export class StrengthMath {
 }
 
 export class StrengthDedupe {
-  static OPEN_MS = 3 * 60 * 60 * 1000;
-  static NEAR_MS = 15 * 60 * 1000;
+  static OPEN_MS = 60 * 60 * 1000;
 
   static isOpen(w) {
     return !!w?.open || w?.end == null || w.end === w.start;
@@ -73,46 +72,43 @@ export class StrengthDedupe {
     return new Set((workout.exercises || []).map((e) => ExerciseMap.canonical(e.name)).filter(Boolean));
   }
 
-  static shareLift(a, b) {
-    const names = StrengthDedupe.namesOf(a);
-    return [...StrengthDedupe.namesOf(b)].some((n) => names.has(n));
+  static keyOf(w) {
+    return String(w?.id ?? `${w?.start ?? ""}|${w?.title ?? ""}`);
   }
 
   static timesOverlap(a, b) {
     if (a?.start == null || b?.start == null) return false;
-    if (StrengthDedupe.isOpen(a) || StrengthDedupe.isOpen(b)) {
-      const dt = Math.abs(a.start - b.start);
-      if (dt <= StrengthDedupe.NEAR_MS) return true;
-      return dt < StrengthDedupe.OPEN_MS && StrengthDedupe.shareLift(a, b);
-    }
-    return a.start < b.end && b.start < a.end;
+    return StrengthDedupe.endOf(a) > b.start && StrengthDedupe.endOf(b) > a.start;
   }
 
   /**
-   * Hevy and Liftbook are the same session only when their times overlap.
-   * An open-ended session merges only when the starts are within 15 minutes,
-   * or within 3 hours and the sessions share a lift. Real end times use overlap.
-   * Compare each Hevy workout with the current lifts of every overlapping
-   * Liftbook session, including accessories already copied. Liftbook wins per
-   * exercise. Every block of a Hevy-only lift from one Hevy workout is copied
-   * once; a later Hevy workout does not copy that lift again.
+   * Open-ended sessions use an assumed end of start + 60 minutes. Matching then
+   * uses plain clock overlap on the original sessions. Each Hevy workout is
+   * assigned to the earliest-starting overlapping Liftbook session. Hevy lifts
+   * missing from that session's original lifts are copied, including repeated
+   * blocks from one Hevy workout. A lift already copied onto that target from
+   * another Hevy workout is not copied again.
    */
   static workouts(list) {
     const liftbook = [], hevy = [], other = [];
     for (const w of list || []) (w.source === "liftbook" ? liftbook : w.source === "hevy" ? hevy : other).push({ ...w, exercises: [...(w.exercises || [])] });
-    const kept = liftbook;
+    const original = new Map(liftbook.map((w) => [w, StrengthDedupe.namesOf(w)]));
+    const copied = new Map(liftbook.map((w) => [w, new Set()]));
+    hevy.sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || StrengthDedupe.keyOf(a).localeCompare(StrengthDedupe.keyOf(b)));
+    const kept = [...liftbook];
     for (const w of hevy) {
-      const hits = kept.filter((k) => k.source === "liftbook" && StrengthDedupe.timesOverlap(k, w))
-        .sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || String(a.title || "").localeCompare(String(b.title || "")));
+      const hits = liftbook.filter((k) => StrengthDedupe.timesOverlap(k, w))
+        .sort((a, b) => (a.start ?? 0) - (b.start ?? 0) || StrengthDedupe.keyOf(a).localeCompare(StrengthDedupe.keyOf(b)));
       if (!hits.length) { kept.push(w); continue; }
-      const present = new Set(hits.flatMap((k) => [...StrengthDedupe.namesOf(k)]));
+      const target = hits[0];
+      const skip = new Set([...original.get(target), ...copied.get(target)]);
       const extra = (w.exercises || []).filter((e) => {
         const name = ExerciseMap.canonical(e.name);
-        return name && !present.has(name);
+        return name && !skip.has(name);
       });
-      if (extra.length) hits[0].exercises.push(...extra);
+      for (const e of extra) copied.get(target).add(ExerciseMap.canonical(e.name));
+      if (extra.length) target.exercises.push(...extra);
     }
-    for (const w of kept) delete w.own;
     for (const w of other) kept.push(w);
     return kept.sort((a, b) => a.date.localeCompare(b.date) || (a.start ?? 0) - (b.start ?? 0) || String(a.title).localeCompare(String(b.title)));
   }

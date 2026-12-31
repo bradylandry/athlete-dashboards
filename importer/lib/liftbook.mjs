@@ -109,7 +109,7 @@ export class LiftbookImport {
     const start = LiftbookImport.instant(doc.started_at);
     if (!start) throw new UserError("A Liftbook workout is missing a start time.");
     const parsedEnd = LiftbookImport.instant(doc.ended_at);
-    const end = parsedEnd || { ms: start.ms + 3 * 60 * 60 * 1000 };
+    const end = parsedEnd || { ms: start.ms + 60 * 60 * 1000 };
     const exercises = [];
     const rows = [...(doc.workout_exercises || [])].filter((e) => !e.deleted_at).sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     for (const row of rows) {
