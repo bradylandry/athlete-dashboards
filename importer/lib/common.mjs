@@ -52,9 +52,17 @@ export class Files {
   }
   static writeAtomic(file, content) {
     const tmp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, content, { mode: 0o600 });
-    fs.renameSync(tmp, file);
-    fs.chmodSync(file, 0o600);
+    try {
+      const fd = fs.openSync(tmp, "w", 0o600);
+      try { fs.writeFileSync(fd, content); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      fs.renameSync(tmp, file);
+      fs.chmodSync(file, 0o600);
+      const dir = fs.openSync(path.dirname(file), "r");
+      try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+    } catch (e) {
+      try { fs.unlinkSync(tmp); } catch {}
+      throw new UserError(`Could not save ${path.basename(file)}.`);
+    }
   }
 }
 

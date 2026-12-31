@@ -24,6 +24,12 @@ export class LiftbookAuth {
     LiftbookAuth.refuseSecret(token);
     if (LiftbookAuth.jwtRole(token) !== "authenticated") throw new UserError("Liftbook: the access token must have role authenticated.");
   }
+
+  static httpsUrl(url) {
+    const base = String(url || "").replace(/\/$/, "");
+    if (!/^https:\/\//.test(base)) throw new UserError("Liftbook: LIFTBOOK_SUPABASE_URL must be an https address.");
+    return base;
+  }
 }
 
 export class LiftbookClient {
@@ -48,8 +54,7 @@ export class LiftbookClient {
     const sub = LiftbookAuth.jwtSub(accessToken);
     if (userId && sub && userId !== sub) throw new UserError("Liftbook: LIFTBOOK_USER_ID does not match the signed-in account.");
     userId = userId || sub || undefined;
-    const base = String(url).replace(/\/$/, "");
-    if (!/^https:\/\//.test(base)) throw new UserError("Liftbook: LIFTBOOK_SUPABASE_URL must be an https address.");
+    const base = LiftbookAuth.httpsUrl(url);
     const out = [];
     for (let offset = 0; ;) {
       const q = new URLSearchParams({
@@ -115,10 +120,7 @@ export class LiftbookImport {
       if (!sets.length) continue;
       exercises.push({ name: ExerciseMap.canonical(raw), raw, unilateral: !!row.exercises?.unilateral, sets });
     }
-    if (!exercises.length) {
-      if (rows.length) throw new UserError("Liftbook workouts arrived but exercise names were hidden or empty.");
-      return null;
-    }
+    if (!exercises.length) return null;
     return { source: "liftbook", id: String(doc.id), date: Time.chicagoDate(start.ms), start: start.ms, end: end.ms, open: !parsedEnd, title: String(doc.title || "Strength").slice(0, 80), exercises };
   }
 

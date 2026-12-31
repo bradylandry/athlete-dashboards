@@ -70,6 +70,8 @@ export class ExerciseMap {
     "chin up": "Chin-up",
     chinup: "Chin-up",
     "lat pulldown": "Lat pulldown",
+    "lat pulldown cable": "Lat pulldown",
+    "cable lat pulldown": "Lat pulldown",
     "walking lunge": "Lunge",
     lunge: "Lunge",
     "split squat": "Split squat",
@@ -106,11 +108,11 @@ export class ExerciseMap {
     "Face pull": ["shoulders", "traps"],
   };
 
-  /** Lowercase, drop parenthetical equipment, unify hyphen/space. */
+  /** Lowercase, drop only (Barbell), keep other equipment, unify hyphen/space. */
   static normalize(name) {
     return String(name || "")
       .toLowerCase()
-      .replace(/\([^)]*\)/g, " ")
+      .replace(/\(\s*barbell\s*\)/g, " ")
       .replace(/[-_/]+/g, " ")
       .replace(/[()[\],.]/g, " ")
       .replace(/\s+/g, " ")

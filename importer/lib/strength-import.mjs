@@ -19,20 +19,18 @@ export class StrengthImport {
   }
 
   static usable(docs, parse) {
-    const workouts = parse(docs);
-    if (docs.length && !workouts.length) throw new UserError("workouts arrived but none had usable sets or exercise names.");
-    return workouts;
+    return parse(docs);
   }
 
   static namesOf(workouts) {
     return workouts.flatMap((w) => (w.exercises || []).map((e) => e.raw || e.name));
   }
 
-  static noteUnmapped(home, counts, log) {
+  static noteUnmapped(home, counts, log, { complete = true } = {}) {
+    if (!complete) return;
     const n = Object.keys(counts).length;
-    if (!n) return;
     Files.writeAtomic(path.join(home, "unmapped-exercises.json"), JSON.stringify(counts, null, 2) + "\n");
-    log(`Unmapped exercise names: ${n} distinct (counts only, kept in the private folder).`);
+    if (n) log(`Unmapped exercise names: ${n} distinct (counts only, kept in the private folder).`);
   }
 
   static async liftbookToken(home, cfg, fetch) {
@@ -41,9 +39,18 @@ export class StrengthImport {
     return null;
   }
 
-  static async sync(home, { env = process.env, fetch = globalThis.fetch, log = console.log, sleep, allowEmpty = false } = {}) {
+  static sessionPresent(home) {
+    try { return !!LiftbookSession.read(home)?.refresh; }
+    catch { return true; } // a bad session file is handled inside the Liftbook try
+  }
+
+  static async sync(home, options = {}) {
+    return LiftbookSession.withLock(home, () => StrengthImport.#sync(home, options));
+  }
+
+  static async #sync(home, { env = process.env, fetch = globalThis.fetch, log = console.log, sleep, allowEmpty = false } = {}) {
     const cfg = StrengthImport.envOf(env), skipped = [], failed = [], counts = {};
-    let unmapped = {};
+    let unmapped = {}, complete = true;
     if (!cfg.hevyKey) {
       skipped.push("hevy");
       log("Hevy skipped: HEVY_API_KEY is not set.");
@@ -60,9 +67,10 @@ export class StrengthImport {
         if (e.code !== "EMPTY_STRENGTH" && !(e instanceof UserError)) throw e;
         failed.push(String(e.message).startsWith("Hevy") || String(e.message).startsWith("hevy") ? e.message : `Hevy: ${e.message}`);
         log(`FAILED ${failed.at(-1)}`);
+        complete = false;
       }
     }
-    const haveLiftbook = cfg.liftbookUrl && cfg.liftbookAnon && (cfg.liftbookToken || LiftbookSession.read(home)?.refresh);
+    const haveLiftbook = cfg.liftbookUrl && cfg.liftbookAnon && (cfg.liftbookToken || StrengthImport.sessionPresent(home));
     if (!haveLiftbook) {
       skipped.push("liftbook");
       log("Liftbook skipped: LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or a Liftbook sign-in is not set.");
@@ -80,9 +88,10 @@ export class StrengthImport {
         if (e.code !== "EMPTY_STRENGTH" && !(e instanceof UserError)) throw e;
         failed.push(String(e.message).includes("Liftbook") || String(e.message).startsWith("liftbook") ? e.message : `Liftbook: ${e.message}`);
         log(`FAILED ${failed.at(-1)}`);
+        complete = false;
       }
     }
-    StrengthImport.noteUnmapped(home, unmapped, log);
+    StrengthImport.noteUnmapped(home, unmapped, log, { complete });
     return { counts, skipped, failed };
   }
 }

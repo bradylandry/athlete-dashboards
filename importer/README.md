@@ -66,11 +66,11 @@ node importer/cli.mjs build
 
 launchd does not inherit your shell. Put the same lines in
 `~/Library/Application Support/athlete-dashboards/strength.env` and `chmod 600` that file.
-The importer refuses to read it if group or others can read it. The keys never go in the launchd plist. Running `schedule` again leaves `strength.env` as it was. `export ` prefixes, quoted values and unquoted inline comments are accepted.
+The importer refuses to read it if group or others can read it. The keys never go in the launchd plist. Running `schedule` again leaves `strength.env` as it was. `export ` prefixes, quoted values and inline comments after a quoted or unquoted value are accepted.
 
 `liftbook-connect` asks for the Liftbook email and password, exchanges them once, and stores only the refresh token in `liftbook-session` (mode 0600). Each sync refreshes that token, writes the rotated refresh token, then reads workouts. The access token carries your normal Liftbook account permissions under row-level security. The importer only sends GET requests for workout data. It is not a read-only database role. A `service_role` or `sb_secret_` key is refused. If refresh returns 400 or 401, the sync fails with `Liftbook sign-in expired, run liftbook-connect.`
 
-If a variable is missing, that source is skipped and the rest of the importer still runs. A bad `strength.env` makes `daily` skip strength and still build. Liftbook workout reads are GET only. History from 2023 is kept. Session dates are America/Chicago. Two sessions are the same only when their times overlap; Liftbook wins per exercise and Hevy-only lifts are kept. Non-overlapping sessions on the same day both count. A missing Liftbook end time is treated as a session of up to 3 hours.
+If a variable is missing, that source is skipped and the rest of the importer still runs. A bad `strength.env` or `liftbook-session` makes `daily` skip strength, still build, and exit 1. `daily` and `strength-sync` take a lock so they do not refresh the Liftbook token at the same time. Liftbook workout reads are GET only. History from 2023 is kept. Session dates are America/Chicago. Two sessions are the same only when their times overlap; Liftbook wins per exercise and Hevy-only lifts are kept. Non-overlapping sessions on the same day both count. A missing Liftbook end time is treated as a session of up to 3 hours.
 
 A complete successful fetch replaces that source's stored sessions. A failed fetch changes nothing. If the store already has sessions and the fetch returns none, they are kept unless you pass `--allow-empty-strength`.
 

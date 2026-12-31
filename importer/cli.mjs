@@ -94,12 +94,11 @@ class Cli {
       case "liftbook-connect": {
         await loadStrength();
         const { LiftbookSession } = await import("./lib/liftbook-session.mjs");
-        process.stdout.write("Liftbook email: ");
-        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
-        const email = String((await rl[Symbol.asyncIterator]().next()).value ?? "").trim();
-        rl.close();
-        const password = await LiftbookSession.askHidden("Liftbook password (not shown): ");
-        await LiftbookSession.login(home, { url: process.env.LIFTBOOK_SUPABASE_URL, anonKey: process.env.LIFTBOOK_SUPABASE_ANON_KEY, email, password });
+        const [email, password] = await LiftbookSession.askLines([
+          { text: "Liftbook email: " },
+          { text: "Liftbook password (not shown): ", hidden: true },
+        ]);
+        await LiftbookSession.login(home, { url: process.env.LIFTBOOK_SUPABASE_URL, anonKey: process.env.LIFTBOOK_SUPABASE_ANON_KEY, email: email.trim(), password });
         break;
       }
       case "import": {
@@ -121,9 +120,14 @@ class Cli {
       case "daily": {
         if ((await OuraAuth.status(home)).configured) await sync();
         if (await loadStrength({ skipOnError: true })) {
-          const strength = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
-          if (strength.failed.length) process.exitCode = 1;
-        }
+          try {
+            const strength = await StrengthImport.sync(home, { allowEmpty: !!values["allow-empty-strength"] });
+            if (strength.failed.length) process.exitCode = 1;
+          } catch (e) {
+            console.error(`Strength skipped: ${e.message}`);
+            process.exitCode = 1;
+          }
+        } else process.exitCode = 1;
         console.log(`Page: ${Dashboard.build(home, "today")}`);
         break;
       }
@@ -145,7 +149,11 @@ class Cli {
         console.log(`Oura: ${o.connected ? "connected" : o.configured ? "set up, not connected" : "not set up"}`);
         const hevy = (data.strength_workout || []).filter((w) => w.source === "hevy").length, liftbook = (data.strength_workout || []).filter((w) => w.source === "liftbook").length;
         console.log(`Hevy: ${process.env.HEVY_API_KEY ? `${hevy} workouts` : "HEVY_API_KEY is not set"}`);
-        console.log(`Liftbook: ${process.env.LIFTBOOK_SUPABASE_URL && process.env.LIFTBOOK_SUPABASE_ANON_KEY && process.env.LIFTBOOK_SUPABASE_READONLY_KEY ? `${liftbook} workouts` : "LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or LIFTBOOK_SUPABASE_READONLY_KEY is not set"}`);
+        const { LiftbookSession } = await import("./lib/liftbook-session.mjs");
+        let liftbookReady = false, liftbookNote = "LIFTBOOK_SUPABASE_URL, LIFTBOOK_SUPABASE_ANON_KEY or a Liftbook sign-in is not set";
+        try { liftbookReady = !!(process.env.LIFTBOOK_SUPABASE_URL && process.env.LIFTBOOK_SUPABASE_ANON_KEY && (LiftbookSession.read(home)?.refresh || process.env.LIFTBOOK_SUPABASE_READONLY_KEY)); }
+        catch (e) { liftbookNote = e.message; }
+        console.log(`Liftbook: ${liftbookReady ? `${liftbook} workouts` : liftbookNote}`);
         break;
       }
       default: throw new UserError(`Unknown command "${command}".\n\n${HELP}`);

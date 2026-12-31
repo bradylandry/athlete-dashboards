@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
+import { PassThrough } from "node:stream";
 import { Files, Time } from "../lib/common.mjs";
 import { Store } from "../lib/store.mjs";
 import { Dashboard } from "../lib/dashboard.mjs";
@@ -50,6 +51,11 @@ test("exercise names map to one canonical lift", () => {
   assert.equal(ExerciseMap.canonical(""), "");
   assert.equal(ExerciseMap.canonical("Pull-Up"), ExerciseMap.canonical("Pull Up"));
   assert.equal(ExerciseMap.canonical("Lat Pulldown (Cable)"), "Lat pulldown");
+  assert.equal(ExerciseMap.canonical("Bench Press (Dumbbell)"), "Dumbbell press");
+  assert.notEqual(ExerciseMap.canonical("Squat (Machine)"), "Squat");
+  assert.notEqual(ExerciseMap.canonical("Squat (Smith Machine)"), "Squat");
+  assert.notEqual(ExerciseMap.canonical("Deadlift (Dumbbell)"), "Deadlift");
+  assert.notEqual(ExerciseMap.canonical("Overhead Press (Dumbbell)"), "Overhead press");
   assert.deepEqual(ExerciseMap.muscles("Chin-up"), ["lats", "biceps"]);
   assert.deepEqual(ExerciseMap.unmappedCounts(["Bench Press (Barbell)", "Zercher Hold", "Zercher Hold"]), { "zercher hold": 2 });
 });
@@ -234,15 +240,35 @@ test("a failed or empty fetch keeps stored strength sessions", async (t) => {
   assert.equal(Store.read(home).strength_workout, undefined);
 });
 
-test("workouts without usable names fail the source and do not write Unknown", async (t) => {
+test("named Liftbook workouts with no usable sets are skipped; hidden names still fail", async (t) => {
+  assert.equal(LiftbookImport.workout({
+    id: "planned", started_at: "2026-03-02T17:00:00Z",
+    workout_exercises: [{ exercises: { name: "Bench Press" }, sets: [{ reps: 5, weight: 100, completed: false }] }],
+  }), null);
+  assert.equal(LiftbookImport.workout({
+    id: "timed", started_at: "2026-03-02T17:00:00Z",
+    workout_exercises: [{ exercises: { name: "Plank" }, sets: [{ reps: null, weight: 0, completed: true }] }],
+  }), null);
   const home = temp(t);
-  const result = await StrengthImport.sync(home, {
-    env: { HEVY_API_KEY: "synthetic-hevy-key" },
+  const skipped = await StrengthImport.sync(home, {
+    env: { LIFTBOOK_SUPABASE_URL: "https://synthetic.supabase.co", LIFTBOOK_SUPABASE_ANON_KEY: "synthetic-anon", LIFTBOOK_SUPABASE_READONLY_KEY: jwt("authenticated") },
     log: () => {},
-    fetch: async () => reply({ page: 1, page_count: 1, workouts: [{ id: "x", title: "x", start_time: "2026-03-02T17:00:00Z", end_time: "2026-03-02T18:00:00Z", exercises: [{ title: "", sets: [{ type: "normal", weight_kg: 80, reps: 5 }] }] }] }),
+    fetch: async () => reply([{
+      id: "planned", started_at: "2026-03-02T17:00:00Z",
+      workout_exercises: [{ exercises: { name: "Bench Press" }, sets: [{ reps: 5, weight: 100, completed: false }] }],
+    }], 200, { "content-range": "0-0/1" }),
   });
-  assert.match(result.failed[0], /usable sets or exercise names/);
-  assert.equal(Store.read(home).strength_workout, undefined);
+  assert.deepEqual(skipped.failed, []);
+  assert.equal(skipped.counts.liftbook, 0);
+  const hidden = await StrengthImport.sync(home, {
+    env: { LIFTBOOK_SUPABASE_URL: "https://synthetic.supabase.co", LIFTBOOK_SUPABASE_ANON_KEY: "synthetic-anon", LIFTBOOK_SUPABASE_READONLY_KEY: jwt("authenticated") },
+    log: () => {},
+    fetch: async () => reply([{
+      id: "hid", started_at: "2026-03-02T17:00:00Z",
+      workout_exercises: [{ exercises: null, sets: [{ reps: 5, weight: 100, completed: true }] }],
+    }], 200, { "content-range": "0-0/1" }),
+  });
+  assert.match(hidden.failed[0], /hidden or empty/);
 });
 
 test("imported sessions dedupe; built output has exact tonnage, e1RM and escaped titles; keys stay out of logs and HTML", async (t) => {
@@ -337,6 +363,11 @@ NOT_A_KEY=should-not-load
   StrengthSecrets.load(home, env, { warn: (s) => warns.push(s) });
   assert.equal(env.HEVY_API_KEY, "from-readme");
   assert.equal(env.LIFTBOOK_SUPABASE_ANON_KEY, "quoted-anon");
+  fs.writeFileSync(file, 'export HEVY_API_KEY="abc"   # key\n', { mode: 0o600 });
+  fs.chmodSync(file, 0o600);
+  const quoted = {};
+  StrengthSecrets.load(home, quoted);
+  assert.equal(quoted.HEVY_API_KEY, "abc");
   assert.equal(env.NOT_A_KEY, undefined);
   assert.match(warns.join("\n"), /line \d+ was skipped/);
   assert.doesNotMatch(warns.join("\n"), /from-readme|quoted-anon|should-not-load/);
@@ -396,11 +427,109 @@ test("daily skips a bad strength.env and still builds", async (t) => {
   let out = "", err = "";
   child.stdout.on("data", (d) => { out += d; });
   child.stderr.on("data", (d) => { err += d; });
-  assert.equal(await new Promise((r) => child.on("close", r)), 0);
+  assert.equal(await new Promise((r) => child.on("close", r)), 1);
   assert.match(err, /Strength skipped: strength.env must be readable only by you/);
   assert.match(out, /Page: /);
   assert.doesNotMatch(out + err, /secret-value/);
   assert.ok(fs.existsSync(path.join(home, "dist", "today.html")));
 });
+
+test("a damaged Liftbook session skips Liftbook and daily still builds", async (t) => {
+  const home = temp(t);
+  const yesterday = Time.addDays(Time.today(), -1);
+  Store.apply(home, HealthAutoExport.parse({ data: { workouts: [{ name: "Outdoor Run", start: `${yesterday} 07:00:00 +0000`, end: `${yesterday} 07:30:00 +0000` }] } }));
+  fs.writeFileSync(path.join(home, "strength.env"), "LIFTBOOK_SUPABASE_URL=https://synthetic.supabase.co\nLIFTBOOK_SUPABASE_ANON_KEY=synthetic-anon\n", { mode: 0o600 });
+  fs.chmodSync(path.join(home, "strength.env"), 0o600);
+  fs.writeFileSync(path.join(home, "liftbook-session"), "", { mode: 0o600 });
+  fs.chmodSync(path.join(home, "liftbook-session"), 0o600);
+  const child = spawn(process.execPath, [path.join(dir, "../cli.mjs"), "daily", "--home", home]);
+  let out = "", err = "";
+  child.stdout.on("data", (d) => { out += d; });
+  child.stderr.on("data", (d) => { err += d; });
+  assert.equal(await new Promise((r) => child.on("close", r)), 1);
+  assert.match(out + err, /FAILED .*liftbook-session is damaged/);
+  assert.match(out, /Page: /);
+  assert.ok(fs.existsSync(path.join(home, "dist", "today.html")));
+});
+
+test("token requests require https, refuse a secret key, and distinguish a bad password", async () => {
+  let called = 0;
+  const fetch = async () => { called++; return reply({}); };
+  await assert.rejects(LiftbookSession.tokenRequest("http://synthetic.supabase.co", "synthetic-anon", { grant_type: "refresh_token", refresh_token: "r" }, fetch), /https/);
+  await assert.rejects(LiftbookSession.tokenRequest("https://synthetic.supabase.co", "sb_secret_abc", { grant_type: "refresh_token", refresh_token: "r" }, fetch), /sb_secret_/);
+  assert.equal(called, 0);
+  await assert.rejects(LiftbookSession.tokenRequest("https://synthetic.supabase.co", "synthetic-anon", { grant_type: "password", email: "a@b.c", password: "nope" }, async () => reply({}, 400)), /Check the email and password/);
+});
+
+test("a rotated refresh token is saved before the access token role is checked", async (t) => {
+  const home = temp(t);
+  LiftbookSession.write(home, "refresh-0");
+  await assert.rejects(LiftbookSession.accessToken(home, {
+    url: "https://synthetic.supabase.co",
+    anonKey: "synthetic-anon",
+    fetch: async () => reply({ access_token: jwt("anon"), refresh_token: "refresh-1" }),
+  }), /authenticated/);
+  assert.equal(LiftbookSession.read(home).refresh, "refresh-1");
+});
+
+test("status reports Liftbook from the session file", async (t) => {
+  const home = temp(t);
+  fs.writeFileSync(path.join(home, "strength.env"), "LIFTBOOK_SUPABASE_URL=https://synthetic.supabase.co\nLIFTBOOK_SUPABASE_ANON_KEY=synthetic-anon\n", { mode: 0o600 });
+  fs.chmodSync(path.join(home, "strength.env"), 0o600);
+  LiftbookSession.write(home, "refresh-0");
+  const child = spawn(process.execPath, [path.join(dir, "../cli.mjs"), "status", "--home", home]);
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; });
+  assert.equal(await new Promise((r) => child.on("close", r)), 0);
+  assert.match(out, /Liftbook: 0 workouts/);
+});
+
+test("unmapped exercise counts are rewritten, including when nothing is unmapped", async (t) => {
+  const home = temp(t);
+  await StrengthImport.sync(home, {
+    env: { HEVY_API_KEY: "synthetic-hevy-key" },
+    log: () => {},
+    fetch: async () => reply({ page: 1, page_count: 1, workouts: [{ id: "z", title: "z", start_time: "2026-03-02T17:00:00Z", end_time: "2026-03-02T18:00:00Z", exercises: [{ title: "Zercher Hold", sets: [{ type: "normal", weight_kg: 40, reps: 5 }] }] }] }),
+  });
+  assert.equal(JSON.parse(fs.readFileSync(path.join(home, "unmapped-exercises.json"), "utf8"))["zercher hold"], 1);
+  await StrengthImport.sync(home, {
+    env: { HEVY_API_KEY: "synthetic-hevy-key" },
+    log: () => {},
+    fetch: async () => reply(hevyPage()),
+  });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, "unmapped-exercises.json"), "utf8")), {});
+});
+
+test("athletedata keeps stored names when profile source is Hevy", () => {
+  const derived = deriveToday({
+    profile: { pulled_at: TODAY, strength: { source: "Hevy", sessions: [
+      { date: "2026-03-01", title: "Gym", exercises: [{ name: "Bench Press", muscles: ["chest"], sets: [[5, 80]] }, { name: "Cable Fly", sets: [[10, 20]] }] },
+      { date: "2026-02-28", title: "Gym", exercises: [{ name: "Bench Press", sets: [[5, 77.5]] }, { name: "Row", sets: [[8, 60]] }] },
+    ] } },
+    activities: [{ date: "2026-03-01", sport: "Strength", name: "Gym", minutes: 40 }],
+    daily: [],
+  });
+  assert.ok(derived.strength.orm.every((o) => ["Bench Press", "Cable Fly", "Row"].includes(o.name)));
+});
+
+test("recovery label names sleep and readiness sources", () => {
+  const derived = deriveToday({
+    profile: { pulled_at: TODAY, strength: { sessions: [{ date: "2026-03-02", title: "Gym", source: "hevy", exercises: [{ name: "Bench press", sets: [[5, 80]] }] }] } },
+    activities: [],
+    daily: [{ date: "2026-03-02", readiness: 77, sleep_min: 420, sleep_source: "Apple Health" }],
+  });
+  assert.equal(derived.strength.recovery.source, "Apple Health and Oura");
+});
+
+test("email and password are read from one stream", async () => {
+  const input = new PassThrough(), output = new PassThrough();
+  const pending = LiftbookSession.askLines([
+    { text: "Liftbook email: " },
+    { text: "Liftbook password (not shown): ", hidden: true },
+  ], input, output);
+  input.end("brady@example.com\nsecret-password\n");
+  assert.deepEqual(await pending, ["brady@example.com", "secret-password"]);
+});
+
 
 

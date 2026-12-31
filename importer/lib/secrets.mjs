@@ -11,7 +11,8 @@ export class StrengthSecrets {
 
   static parseValue(raw) {
     const text = String(raw ?? "").trim();
-    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) return text.slice(1, -1);
+    const quoted = text.match(/^("([^"]*)"|'([^']*)')\s*(?:#.*)?$/);
+    if (quoted) return quoted[2] ?? quoted[3] ?? "";
     return text.replace(/\s+#.*$/, "").trim();
   }
 
